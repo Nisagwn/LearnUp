@@ -5,7 +5,18 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores([
+    'dist/**',
+    'android/**',
+    'node_modules/**',
+    '.vercel/**',
+    'emulator_export/**',
+    'functions/node_modules/**',
+    'functions/.eslintrc.js',
+    'scratch_list.js',
+    'test_firestore.js',
+    'test_firestore.cjs',
+  ]),
   {
     files: ['**/*.{js,jsx}'],
     extends: [
@@ -23,7 +34,17 @@ export default defineConfig([
       },
     },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      'no-unused-vars': ['error', { varsIgnorePattern: '^_|^[A-Z_]', argsIgnorePattern: '^_', caughtErrors: 'none' }],
+      'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
+    files: ['functions/**/*.js', 'scripts/**/*.js', '*.cjs', '*.js'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+        ...globals.browser,
+      },
     },
   },
 ])

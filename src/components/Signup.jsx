@@ -44,7 +44,7 @@ const Signup = () => {
       });
 
       alert("Kayıt başarılı! Öğrenme serüvenine hoş geldin. 🚀");
-      // navigate('/dashboard'); // Yönlendirme eklenebilir
+      navigate('/dashboard');
     } catch (error) {
       console.error("Kayıt hatası:", error.message);
       alert("Kayıt sırasında bir hata oluştu: " + error.message);

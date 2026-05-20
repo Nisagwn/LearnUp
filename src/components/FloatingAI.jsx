@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Bot, X, Maximize2, Send, User, Sparkles, AlertCircle, BookOpen, Lightbulb, Calculator, RefreshCw, Loader2 } from 'lucide-react';
-import { createChatSession, sendMessage } from '../utils/geminiService';
+import { Bot, X, Maximize2, Send, User, Sparkles, AlertCircle, RefreshCw, Loader2 } from 'lucide-react';
+import { createChatSession, sendMessage } from '../utils/aiService';
 import { auth, db } from '../firebase';
-import { collection, query, orderBy, limit, getDocs } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import './FloatingAI.css';
 
@@ -21,6 +21,15 @@ const QUIZ_CHIPS = [
   { label: '🔄 Konuyu özetle', message: 'Bu sorunun bağlı olduğu konuyu kısaca özetler misin?' },
 ];
 
+const getTimestampMs = (value) => {
+  if (!value) return 0;
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  if (typeof value.toDate === 'function') return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
 export default function FloatingAI({ quizContext = null, autoOpen = false, onAutoOpenHandled, onPanelToggle }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -36,7 +45,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
   const [hasError, setHasError] = useState(false);
 
   const chatSessionRef = useRef(null);
-  const messagesEndRef = useRef(null);
+  const messagesRef = useRef(null);
   const inputRef = useRef(null);
   const lastSentTimeRef = useRef(0);
   // FIX: Keep callback props in refs so they don't destabilize useEffect dependency arrays
@@ -51,7 +60,10 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
   const chips = isQuizMode ? QUIZ_CHIPS : DEFAULT_CHIPS;
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Yalnizca mesaj kutusunu kaydir; scrollIntoView ust scroll
+    // kapsayicilarini kaydirip layout'u kaydiriyordu.
+    const el = messagesRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   };
 
   useEffect(() => {
@@ -70,11 +82,12 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
       if (user) {
         try {
           const chatsRef = collection(db, `users/${user.uid}/chats`);
-          const q = query(chatsRef, orderBy('lastMessageAt', 'desc'), limit(1));
-          const snap = await getDocs(q);
+          const snap = await getDocs(chatsRef);
 
           if (!snap.empty) {
-            const latestChatDoc = snap.docs[0];
+            const latestChatDoc = [...snap.docs].sort((a, b) => {
+              return getTimestampMs(b.data().lastMessageAt) - getTimestampMs(a.data().lastMessageAt);
+            })[0];
             const chatData = latestChatDoc.data();
             const loadedMessages = chatData.messages || [];
 
@@ -86,8 +99,8 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
               setMessages(formattedMessages);
 
               const history = formattedMessages.map(msg => ({
-                role: msg.sender === 'user' ? 'user' : 'model',
-                parts: [{ text: msg.text }]
+                role: msg.sender === 'user' ? 'user' : 'assistant',
+                content: msg.text
               }));
 
               chatSessionRef.current = createChatSession(history, user.uid, latestChatDoc.id);
@@ -133,6 +146,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
     }
   // FIX: Removed onAutoOpenHandled from deps — it's a callback prop that changes reference
   // on every parent render, causing this effect to trigger repeatedly.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpen, isOpen, hasError]);
 
   const handleOpen = () => {
@@ -215,8 +229,8 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
       // quizContext'i sendMessage'a ilet
       const reply = await sendMessage(chatSessionRef.current, trimmed, quizContext);
 
-      // Başarılı yanıt — fallback kontrolü
-      if (reply && reply.includes('API kotası aşıldığı')) {
+      // Başarılı yanıt — kota/limit fallback kontrolü
+      if (reply && (reply.includes('API kotası') || reply.includes('API limitleri dolu'))) {
         setMessages((prev) => [
           ...prev,
           {
@@ -267,35 +281,40 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
 
       {/* Chat Panel */}
       {isOpen && (
-        <div className={`floating-ai-panel ${isClosing ? 'panel-close-anim' : ''}`}>
+        <div
+          className={`floating-ai-panel ${isClosing ? 'panel-close-anim' : ''}`}
+          role="dialog"
+          aria-label={isQuizMode ? 'Quiz Koçu sohbeti' : 'AI Asistan sohbeti'}
+          onKeyDown={(e) => { if (e.key === 'Escape') handleClose(); }}
+        >
           {/* Header */}
           <div className="fai-header">
             <div className="fai-bot-info">
               <div className={`fai-bot-avatar ${isQuizMode ? 'quiz-mode' : ''}`}>
-                <Bot size={20} color="white" />
+                <Bot size={20} color="white" aria-hidden="true" />
               </div>
               <div>
                 <div className="fai-bot-name">
                   {isQuizMode ? 'Quiz Koçu' : 'LearnUp AI'}
                 </div>
                 <div className="fai-bot-status">
-                  <span style={{
+                  <span aria-hidden="true" style={{
                     width: 6, height: 6,
-                    background: hasError ? '#EF4444' : '#10B981',
+                    background: hasError ? 'var(--danger)' : 'var(--success)',
                     borderRadius: '50%', display: 'inline-block'
                   }}></span>
                   {hasError ? 'Bağlantı hatası' : isQuizMode
                     ? `${quizContext.subject} • Soru ${quizContext.questionNo}/${quizContext.totalQuestions}`
-                    : 'Gemini 2.0 Flash'}
+                    : 'Llama 3 8B'}
                 </div>
               </div>
             </div>
             <div className="fai-header-actions">
-              <button className="fai-icon-btn" onClick={handleExpand} title="Tam Ekrana Aç">
-                <Maximize2 size={14} />
+              <button className="fai-icon-btn" onClick={handleExpand} aria-label="Tam ekrana aç" title="Tam Ekrana Aç">
+                <Maximize2 size={14} aria-hidden="true" />
               </button>
-              <button className="fai-icon-btn" onClick={handleClose} title="Kapat">
-                <X size={14} />
+              <button className="fai-icon-btn" onClick={handleClose} aria-label="Sohbeti kapat" title="Kapat">
+                <X size={14} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -323,7 +342,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
           </div>
 
           {/* Messages */}
-          <div className="fai-messages">
+          <div className="fai-messages" ref={messagesRef} role="log" aria-live="polite" aria-label="Sohbet mesajları">
             {messages.map((msg) => (
               <div key={msg.id} className={`fai-msg ${msg.sender}`}>
                 <div className="fai-msg-avatar">
@@ -345,15 +364,14 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
                 </div>
               </div>
             )}
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Error hint */}
           {hasError && (
-            <div style={{
+            <div role="alert" style={{
               margin: '0 0.75rem 0.5rem',
               padding: '0.5rem 0.75rem',
-              background: 'rgba(239,68,68,0.08)',
+              background: 'var(--danger-light)',
               border: '1px solid rgba(239,68,68,0.2)',
               borderRadius: 8,
               fontSize: '0.72rem',
@@ -362,7 +380,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
               alignItems: 'center',
               gap: '0.4rem',
             }}>
-              <AlertCircle size={12} />
+              <AlertCircle size={12} aria-hidden="true" />
               <span style={{ flex: 1 }}>Bağlantı sorunu — tekrar deneyin</span>
               <button
                 onClick={() => {
@@ -395,7 +413,9 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
 
           {/* Input */}
           <div className="fai-input-area">
+            <label htmlFor="fai-input" className="sr-only">Mesajınızı yazın</label>
             <input
+              id="fai-input"
               ref={inputRef}
               type="text"
               className="fai-input"
@@ -409,8 +429,9 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
               className="fai-send-btn"
               onClick={() => handleSend()}
               disabled={!input.trim() || isTyping}
+              aria-label="Mesaj gönder"
             >
-              {isTyping ? <Loader2 size={15} className="lucide-spin" /> : <Send size={15} />}
+              {isTyping ? <Loader2 size={15} className="lucide-spin" aria-hidden="true" /> : <Send size={15} aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -421,10 +442,11 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
         id="floating-ai-btn"
         className={`floating-ai-btn ${isOpen ? 'is-open' : ''} ${isQuizMode ? 'quiz-mode' : ''}`}
         onClick={handleToggle}
-        aria-label="AI Asistanı Aç"
+        aria-expanded={isOpen}
+        aria-label={isOpen ? 'AI Asistanı kapat' : (isQuizMode ? 'Quiz Koçunu aç' : 'AI Asistanı aç')}
       >
-        {!isOpen && <div className="ai-notif-dot" />}
-        {isOpen ? <X size={22} /> : <Sparkles size={22} />}
+        {!isOpen && <div className="ai-notif-dot" aria-hidden="true" />}
+        {isOpen ? <X size={22} aria-hidden="true" /> : <Sparkles size={22} aria-hidden="true" />}
       </button>
     </div>
   );

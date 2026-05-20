@@ -4,18 +4,27 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { ToastProvider } from './components/ToastProvider';
+import { UserStatsProvider } from './contexts/UserStatsContext';
 import Layout from './components/Layout';
 import LandingPage from './pages/LandingPage';
 import StudentDashboard from './pages/StudentDashboard';
+import Statistics from './pages/Statistics';
 import TeacherDashboard from './pages/TeacherDashboard';
 import Chatbot from './pages/Chatbot';
 import Auth from './pages/Auth';
 import Quiz from './pages/Quiz';
+import SettingsPage from './pages/SettingsPage';
+import LessonsPage from './pages/LessonsPage';
+import AssignmentsList from './pages/AssignmentsList';
+import WrongAnswers from './pages/WrongAnswers';
+import BadgesPage from './pages/BadgesPage';
+import LeaguePage from './pages/LeaguePage';
+import BookmarksList from './pages/BookmarksList';
+import NotesPage from './pages/NotesPage';
 import Loading from './components/Loading';
 import 'katex/dist/katex.min.css';
 import './index.css';
 
-// Korumalı Rota (Protected Route) Bileşeni
 const ProtectedRoute = ({ user, userData, allowedRoles, children }) => {
   if (!user) return <Navigate to="/login" replace />;
   if (allowedRoles && userData && !allowedRoles.includes(userData.role)) {
@@ -24,13 +33,11 @@ const ProtectedRoute = ({ user, userData, allowedRoles, children }) => {
   return children;
 };
 
-// Rol bazlı ana yönlendirici
 const DashboardRouter = ({ user, userData }) => {
   if (!user) return <Navigate to="/login" replace />;
-  if (!userData) return <Loading />; // Rol bilgisi bekleniyor
-  
+  if (!userData) return <Loading />;
   if (userData.role === 'teacher') return <Navigate to="/teacher" replace />;
-  return <Navigate to="/student" replace />; // Varsayılan
+  return <Navigate to="/student" replace />;
 };
 
 function App() {
@@ -39,11 +46,15 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', savedTheme);
+  }, []);
+
+  useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
 
       if (currentUser && currentUser.uid) {
-        // Auth'dan her zaman alınabilen baseline
         const authBaseline = {
           uid: currentUser.uid,
           email: currentUser.email,
@@ -83,41 +94,97 @@ function App() {
 
   return (
     <ToastProvider>
-      <BrowserRouter>
-        <Routes>
-          {/* Landing page'e user bilgisini yolluyoruz ki butonları ona göre güncellesin */}
-          <Route path="/" element={<LandingPage user={user} />} />
-          
-          <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Auth />} />
+      <UserStatsProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<LandingPage user={user} />} />
 
-          <Route path="/student/quiz" element={
-            <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
-              <Quiz />
-            </ProtectedRoute>
-          } />
+            <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Auth />} />
 
-          <Route element={<Layout userData={userData} />}>
-            <Route path="dashboard" element={<DashboardRouter user={user} userData={userData} />} />
-
-            <Route path="student" element={
+            <Route path="/student/quiz" element={
               <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
-                <StudentDashboard />
-              </ProtectedRoute>
-            } />
-            <Route path="chatbot" element={
-              <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
-                <Chatbot />
+                <Quiz />
               </ProtectedRoute>
             } />
 
-            <Route path="teacher/*" element={
-              <ProtectedRoute user={user} userData={userData} allowedRoles={['teacher']}>
-                <TeacherDashboard />
-              </ProtectedRoute>
-            } />
-          </Route>
-        </Routes>
-      </BrowserRouter>
+            <Route element={<Layout userData={userData} />}>
+              <Route path="dashboard" element={<DashboardRouter user={user} userData={userData} />} />
+
+              <Route path="student" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <StudentDashboard />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/lessons" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <LessonsPage />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/statistics" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <Statistics />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/assignments" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <AssignmentsList />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/wrong-answers" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <WrongAnswers />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/badges" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <BadgesPage />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/league" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <LeaguePage />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/bookmarks" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <BookmarksList />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/notes" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <NotesPage />
+                </ProtectedRoute>
+              } />
+
+              <Route path="chatbot" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <Chatbot />
+                </ProtectedRoute>
+              } />
+
+              <Route path="teacher/*" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['teacher']}>
+                  <TeacherDashboard />
+                </ProtectedRoute>
+              } />
+
+              <Route path="settings" element={
+                <ProtectedRoute user={user} userData={userData}>
+                  <SettingsPage />
+                </ProtectedRoute>
+              } />
+            </Route>
+          </Routes>
+        </BrowserRouter>
+      </UserStatsProvider>
     </ToastProvider>
   );
 }

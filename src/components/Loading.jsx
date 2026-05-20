@@ -1,19 +1,15 @@
 import React from 'react';
+import Spinner from './ui/Spinner';
 
 const Loading = ({ size = 'md', fullscreen = false }) => {
-  const sizeConfig = {
-    sm: 'w-4 h-4',
-    md: 'w-6 h-6',
-    lg: 'w-10 h-10'
-  };
-
-  const spinner = (
-    <div className={`${sizeConfig[size]} border-2 border-white/20 border-t-indigo-400 rounded-full animate-spin`} />
-  );
+  const spinner = <Spinner size={size} />;
 
   if (fullscreen) {
     return (
-      <div className="fixed inset-0 bg-[#0B1120]/80 backdrop-blur-sm flex items-center justify-center z-50">
+      <div
+        className="fixed inset-0 flex items-center justify-center z-50 backdrop-blur-sm"
+        style={{ background: 'color-mix(in srgb, var(--bg-main) 80%, transparent)' }}
+      >
         {spinner}
       </div>
     );

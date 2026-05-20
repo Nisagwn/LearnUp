@@ -2,11 +2,31 @@
    FULL PAGE CHATBOT
    ======================== */
 
+/* Sayfa: frame'i yatayda ortalayan ve dikeyde dolduran kapsayici */
 .chatbot-page {
   display: flex;
-  height: calc(100vh - 80px);
-  gap: 1.5rem;
-  animation: fadeInChatbot 0.4s ease forwards;
+  justify-content: center;
+  height: 100%;
+  width: 100%;
+  animation: fadeInChatbot 0.28s ease forwards;
+}
+
+/* Cerceve: ortalanmis, kenarlikli, yuvarlatilmis kart */
+.chatbot-frame {
+  position: relative;
+  display: flex;
+  width: 100%;
+  max-width: 980px;
+  height: 100%;
+  background: #0F172A;
+  border: 1px solid rgba(99, 102, 241, 0.15);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 640px) {
+  .chatbot-frame { border-radius: 14px; }
 }
 
 @keyframes fadeInChatbot {
@@ -20,7 +40,83 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.5rem;
+  padding-right: 1rem;
+  /* Panel kendisi scroll olmaz; ic kartlar (topics-card) kendi icinde scroll eder. */
+  overflow: hidden;
+  height: 100%;
+  min-height: 0;
+  transition: width 0.28s ease, opacity 0.28s ease, padding 0.28s ease;
+}
+
+/* Daraltilmis hal — masaustunde genislik 0'a animasyonla iner */
+.chat-sidebar--collapsed {
+  width: 0;
+  padding-right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Toggle ile açılan paneli karartan ortu — yalnızca mobilde gorunur */
+.chat-sidebar-backdrop {
+  display: none;
+}
+
+/* Stat karti dogal yuksekliginde kalir */
+.chat-sidebar-card.stats-card {
+  flex-shrink: 0;
+}
+
+/* Popüler konular karti kalan yuksekligi doldurur, ic liste scroll olur */
+.chat-sidebar-card.topics-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (max-width: 1024px) {
+  .chat-sidebar {
+    width: 240px;
+    padding-right: 0.75rem;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Dar ekranda panel, chat'in uzerine kayan bir cekmece olur */
+  .chat-sidebar {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    width: 260px;
+    padding: 0.75rem;
+    background: #0F172A;
+    border-right: 1px solid rgba(99, 102, 241, 0.15);
+    opacity: 1;
+    transform: translateX(0);
+    transition: transform 0.28s ease;
+  }
+
+  /* Kapaliyken genislik korunur, ekranin disina kaydirilir */
+  .chat-sidebar--collapsed {
+    width: 260px;
+    padding: 0.75rem;
+    opacity: 1;
+    transform: translateX(-100%);
+  }
+
+  .chat-sidebar-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
 }
 
 .chat-sidebar-card {
@@ -41,14 +137,24 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  flex-shrink: 0;
 }
 
-/* Suggested topics */
+/* Suggested topics — kart icinde bagimsiz scroll alani */
 .topic-list {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #1e293b transparent;
 }
+
+.topic-list::-webkit-scrollbar { width: 4px; }
+.topic-list::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
 
 .topic-item {
   display: flex;
@@ -100,12 +206,15 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: rgba(13, 17, 35, 0.8);
+  background: #0F172A;
   backdrop-filter: blur(16px);
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 20px;
+  border: none;
+  border-radius: 0;
   overflow: hidden;
-  box-shadow: 0 16px 48px rgba(0,0,0,0.3);
+  box-shadow: none;
+  border-left: 1px solid rgba(99,102,241,0.06);
+  width: 100%;
+  height: 100%;
 }
 
 /* Chat Header */
@@ -122,10 +231,40 @@
   flex-shrink: 0;
 }
 
+.chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.chat-sidebar-toggle {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  background: rgba(99, 102, 241, 0.08);
+  color: #A5B4FC;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+  font-family: inherit;
+}
+
+.chat-sidebar-toggle:hover {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #F8FAFC;
+}
+
 .chat-header-bot {
   display: flex;
   align-items: center;
   gap: 1rem;
+  min-width: 0;
 }
 
 .chat-bot-avatar-lg {
@@ -184,8 +323,8 @@
 .chat-chips-bar {
   display: flex;
   gap: 0.6rem;
-  padding: 0.85rem 1.5rem;
-  border-bottom: 1px solid rgba(255,255,255,0.05);
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
   overflow-x: auto;
   flex-shrink: 0;
   scrollbar-width: none;
@@ -214,16 +353,36 @@
   transform: translateY(-1px);
 }
 
+/* Error banner */
+.chat-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.6rem 1rem 0;
+  padding: 0.6rem 0.9rem;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 10px;
+  color: #FCA5A5;
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+
 /* Messages Area */
 .chat-messages {
-  flex: 1;
+  /* flex:1 + min-height:0 -> header/chips/input'tan arta kalan alani kaplar
+     ve kendi icinde bagimsiz scroll olur. height:100% tasmaya yol aciyordu. */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 1.5rem;
+  overflow-x: hidden;
+  padding: 1rem 1.25rem;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
   scrollbar-width: thin;
   scrollbar-color: #1e293b transparent;
+  width: 100%;
 }
 
 .chat-messages::-webkit-scrollbar { width: 5px; }
@@ -372,10 +531,13 @@
 
 /* Input Area */
 .chat-input-bar {
-  padding: 1.25rem 1.5rem;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  padding: 0.85rem 1rem;
+  border-top: 1px solid rgba(255,255,255,0.04);
   background: rgba(11,17,32,0.6);
   flex-shrink: 0;
+  position: relative;
+  bottom: 0;
+  width: 100%;
 }
 
 .chat-input-row {

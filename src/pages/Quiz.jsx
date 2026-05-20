@@ -1,26 +1,72 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, CheckCircle2, XCircle, BrainCircuit, Lightbulb, Loader2, Award } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckCircle2, XCircle, BrainCircuit, Lightbulb, Loader2, Award, BookOpen, Star } from 'lucide-react';
 import { InlineMath, BlockMath } from 'react-katex';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { auth, db } from '../firebase';
-import { doc, getDoc, collection, addDoc, updateDoc, increment, getDocs, query as fsQuery, where, orderBy, limit } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc, collection, addDoc, getDocs, query as fsQuery, where, limit } from 'firebase/firestore';
 import { safeServerTimestamp } from '../utils/safeTimestamp';
 import { useToast } from '../components/ToastProvider';
+import { useUserStats } from '../contexts/UserStatsContext';
 import FloatingAI from '../components/FloatingAI';
-import { generateDynamicHint } from '../utils/geminiService';
+import { generateDynamicHint } from '../utils/aiService';
+import { recordAnswer } from '../utils/gamificationApi';
+import { celebrate } from '../utils/celebrate';
+import { autoWrapLatex } from '../utils/latex';
+import { Skeleton } from '../components/ui/Skeleton';
+import SessionSummary from '../components/quiz/SessionSummary';
 
 const IS_DEV = import.meta.env.DEV;
 const FIREBASE_PROJECT_ID = "learnup-3cdb7";
 const BACKEND_BASE = import.meta.env.VITE_BACKEND_BASE_URL || (IS_DEV ? `http://127.0.0.1:5001/${FIREBASE_PROJECT_ID}/us-central1` : `https://us-central1-${FIREBASE_PROJECT_ID}.cloudfunctions.net`);
 const SUBMIT_ANSWER_URL = `${BACKEND_BASE.replace(/\/$/, '')}/submitAnswer`;
 
+// Farkli soru semalarini tek bicime indirger: {text|question_text|question},
+// {options|choices}, {correctAnswer|correct_answer|answer}.
+const normalizeQuestion = (raw) => {
+  if (!raw) return null;
+  const options = Array.isArray(raw.options)
+    ? raw.options
+    : Array.isArray(raw.choices)
+      ? raw.choices
+      : Object.values(raw.options || {});
+  let correctAnswer = raw.correctAnswer ?? raw.correct_answer ?? null;
+  if (
+    correctAnswer != null &&
+    typeof correctAnswer === 'string' &&
+    correctAnswer.length === 1 &&
+    raw.options &&
+    !Array.isArray(raw.options) &&
+    raw.options[correctAnswer] != null
+  ) {
+    correctAnswer = raw.options[correctAnswer];
+  }
+  if (correctAnswer == null && typeof raw.answer === 'number' && options[raw.answer] != null) {
+    correctAnswer = options[raw.answer];
+  }
+  return {
+    ...raw,
+    text: raw.text || raw.question_text || raw.question || '',
+    options,
+    correctAnswer,
+  };
+};
+
 export default function Quiz() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const subject = searchParams.get('subject') || 'Genel';
-  const { error } = useToast();
+  const assignmentId = searchParams.get('assignmentId');
+  const reviewMode = searchParams.get('mode') === 'review';
+  const reviewIds = (searchParams.get('ids') || '').split(',').map(s => s.trim()).filter(Boolean);
+  const { error, success } = useToast();
+  const { userProfile, stats } = useUserStats();
+  const [userData, setUserData] = useState(null);
+  const [learningStats, setLearningStats] = useState({
+    currentLevel: 2,
+    correctStreak: 0,
+  });
 
   const [loading, setLoading] = useState(true);
   const [isChangingQuestion, setIsChangingQuestion] = useState(false);
@@ -29,11 +75,13 @@ export default function Quiz() {
   const [questionSource, setQuestionSource] = useState(null); // 'db' | 'ai' | null
   const [questionCount, setQuestionCount] = useState(1);
   const [solvedQuestionIds, setSolvedQuestionIds] = useState([]);
-  const [learningStats, setLearningStats] = useState({ currentLevel: 2, correctStreak: 0, wrongStreak: 0 });
+  const [assignment, setAssignment] = useState(null);
+  // Favori (bookmark) durumu
+  const [isBookmarked, setIsBookmarked] = useState(false);
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
 
   const [selectedOption, setSelectedOption] = useState(null);
   const [isAnswering, setIsAnswering] = useState(false);
-  const [userData, setUserData] = useState(null);
   const [timeLeft, setTimeLeft] = useState(60);
   const [questionStartTime, setQuestionStartTime] = useState(Date.now());
   const [showSuccess, setShowSuccess] = useState(false);
@@ -58,28 +106,57 @@ export default function Quiz() {
   // without needing them in its dependency array (which would cause infinite re-creation).
   const solvedQuestionIdsRef = useRef([]);
   const fetchFailureCountRef = useRef(0);
-  const userDataRef = useRef(null);
-  const learningStatsRef = useRef({ currentLevel: 2, correctStreak: 0, wrongStreak: 0 });
+  const userProfileRef = useRef(null);
   const dbCooldownUntilRef = useRef(0);
-  const [fetchFailureCount, setFetchFailureCount] = useState(0);
+  // FIX: questionCount/currentQuestion/selectedOption de ref'e yansitiliyor;
+  // aksi halde fetchAdaptiveQuestion bunlari eski (stale) degerleriyle okuyordu.
+  const questionCountRef = useRef(1);
+  const currentQuestionRef = useRef(null);
+  const selectedOptionRef = useRef(null);
+  // Ödev modu: hedef soru sayisi assignmentRef'te, ilerleme assignmentStateRef'te tutulur
+  const assignmentRef = useRef(null);
+  const assignmentStateRef = useRef({ answered: 0, correct: 0, finalized: false });
+  // Tekrar modu: çözülecek soru id listesi + ilerleme
+  const reviewIdsRef = useRef([]);
+  const reviewIndexRef = useRef(0);
+  const reviewStateRef = useRef({ answered: 0, correct: 0, total: 0, finalized: false });
+  const [, setFetchFailureCount] = useState(0);
   // Mastery UI state
   const [topicMasteryValue, setTopicMasteryValue] = useState(null);
   const [topicMasteryLevelName, setTopicMasteryLevelName] = useState(null);
   const [showLevelUpBanner, setShowLevelUpBanner] = useState(false);
 
+  // Oturum (tur) istatistikleri — recordAnswer delta'larından birikir, SessionSummary'de gösterilir
+  const sessionRef = useRef({ answered: 0, correct: 0, xp: 0, streakCount: 0, streakMilestone: null, questsCompleted: [], newBadges: [] });
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryData, setSummaryData] = useState(null);
+
   // FIX: Keep refs in sync with state on every render (no re-render cost)
   useEffect(() => { solvedQuestionIdsRef.current = solvedQuestionIds; }, [solvedQuestionIds]);
-  useEffect(() => { userDataRef.current = userData; }, [userData]);
-  useEffect(() => { learningStatsRef.current = learningStats; }, [learningStats]);
+  useEffect(() => { userProfileRef.current = userProfile; }, [userProfile]);
   useEffect(() => { dbCooldownUntilRef.current = dbCooldownUntil; }, [dbCooldownUntil]);
+  useEffect(() => { questionCountRef.current = questionCount; }, [questionCount]);
+  useEffect(() => { currentQuestionRef.current = currentQuestion; }, [currentQuestion]);
+  useEffect(() => { selectedOptionRef.current = selectedOption; }, [selectedOption]);
+  useEffect(() => {
+    setUserData(userProfile || null);
+  }, [userProfile]);
+  useEffect(() => {
+    setLearningStats((prev) => ({
+      ...prev,
+      currentLevel: stats?.level || prev.currentLevel || 2,
+    }));
+  }, [stats?.level]);
 
-  const fetchAdaptiveQuestion = useCallback(async (isCorrect = null) => {
+  const fetchAdaptiveQuestion = useCallback(async (isCorrect = null, givenAnswer = null, duration = null) => {
     // Read volatile values from refs — no stale closures, no dependency array issues
     const _solvedIds = solvedQuestionIdsRef.current;
     const _failCount = fetchFailureCountRef.current;
-    const _userData = userDataRef.current;
-    const _learningStats = learningStatsRef.current;
+    const _userProfile = userProfileRef.current;
     const _cooldownUntil = dbCooldownUntilRef.current;
+    const _questionCount = questionCountRef.current;
+    const _currentQuestion = currentQuestionRef.current;
+    const _selectedOption = selectedOptionRef.current;
     // If a cooldown is active, skip attempting to fetch to avoid spamming the DB or backend
     if (_cooldownUntil && Date.now() < _cooldownUntil) {
       console.warn('Skipping fetchAdaptiveQuestion due to cooldown until', new Date(_cooldownUntil).toISOString());
@@ -113,13 +190,12 @@ export default function Quiz() {
 
       // First: try to fetch a ready question from Firestore to avoid calling AI when possible
       try {
-        const gradeStr = (_userData && _userData.grade) ? String(_userData.grade) : '10';
+        const gradeStr = (_userProfile && _userProfile.grade) ? String(_userProfile.grade) : '10';
 
         const qCol = collection(db, 'questions');
-        // Filter strictly by category and grade as requested
+        // Keep the Firestore query single-field to avoid composite index failures.
         const q = fsQuery(qCol,
           where('category', '==', dbCategory),
-          where('grade', '==', gradeStr),
           limit(10)
         );
 
@@ -127,7 +203,7 @@ export default function Quiz() {
         let picked = null;
         for (const docSnap of snap.docs) {
           const docData = { id: docSnap.id, ...docSnap.data() };
-          if (!_solvedIds.includes(docData.id)) {
+          if (String(docData.grade || '') === gradeStr && !_solvedIds.includes(docData.id)) {
             picked = docData;
             break;
           }
@@ -150,7 +226,7 @@ export default function Quiz() {
         }
 
         // If still not found and index <= 10, pick any question from category even if solved to avoid calling Gemini
-        if (!picked && questionCount <= 10) {
+        if (!picked && _questionCount <= 10) {
           const qAnySolved = fsQuery(qCol,
             where('category', '==', dbCategory),
             limit(10)
@@ -164,7 +240,7 @@ export default function Quiz() {
 
         if (picked) {
           // Found a DB question — use it and skip AI/backend generation
-          setCurrentQuestion(picked);
+          setCurrentQuestion(normalizeQuestion(picked));
           setQuestionSource('db');
           if (!_solvedIds.includes(picked.id)) setSolvedQuestionIds(prev => [...prev, picked.id]);
           // reset any backoff counters since DB served content
@@ -178,7 +254,7 @@ export default function Quiz() {
       }
 
       // If we are on first 10 questions and couldn't find anything in DB, do NOT call Gemini!
-      if (questionCount <= 10) {
+      if (_questionCount <= 10) {
         setCurrentQuestion(null);
         setQuestionSource(null);
         error('Soru Bulunamadı', 'İlk 10 soru havuzdan yükleniyor fakat uygun soru bulunamadı.');
@@ -199,9 +275,15 @@ export default function Quiz() {
         headers,
         body: JSON.stringify({
           userId: user.uid,
-          topic: dbCategory,
+          subject: dbCategory,
+          topic: _currentQuestion?.topic || dbCategory,
+          sub_topic: _currentQuestion?.sub_topic || null,
           isCorrect: isCorrect,
-          solvedQuestionIds: _solvedIds
+          givenAnswer: givenAnswer || _selectedOption || null,
+          duration: duration || null,
+          questionId: _currentQuestion?.id || null,
+          solvedQuestionIds: _solvedIds,
+          questionText: _currentQuestion?.text || null
         })
       });
 
@@ -237,13 +319,17 @@ export default function Quiz() {
         }
       } else if (data.nextQuestion) {
         // Success: reset any backoff counters
-        setCurrentQuestion(data.nextQuestion);
-        setQuestionSource(data.nextQuestion?.isAI ? 'ai' : 'db');
-        if (!solvedQuestionIds.includes(data.nextQuestion.id)) {
+        setCurrentQuestion(normalizeQuestion(data.nextQuestion));
+        setQuestionSource((data.nextQuestion?.isAI || data.nextQuestion?.is_ai_generated) ? 'ai' : 'db');
+        if (!_solvedIds.includes(data.nextQuestion.id)) {
            setSolvedQuestionIds(prev => [...prev, data.nextQuestion.id]);
         }
         if (data.stats) {
           setLearningStats(data.stats);
+        }
+        if (data.pedagogicalHint) {
+          setHintText(data.pedagogicalHint);
+          setShowHint(true);
         }
         fetchFailureCountRef.current = 0;
         setFetchFailureCount(0);
@@ -285,9 +371,60 @@ export default function Quiz() {
       setLoading(false);
       setIsChangingQuestion(false);
     }
-  // FIX: Only stable values in dep array. Volatile state is read via refs above.
-  // This prevents the callback from re-creating on every answer, stopping the read storm.
+  // Yalnizca sabit degerler dep dizisinde; degisken state ref'lerden okunuyor.
   }, [subject, navigate, error]);
+
+  // Tekrar modu: yanlış yapılan soruları id listesinden sırayla getirir.
+  // Eksik (silinmiş/AI) id'leri atlar; liste bitince oturumu sonlandırır.
+  const fetchReviewQuestion = useCallback(async () => {
+    setIsChangingQuestion(true);
+    try {
+      const ids = reviewIdsRef.current || [];
+      let idx = reviewIndexRef.current;
+      while (idx < ids.length) {
+        const id = ids[idx];
+        idx += 1;
+        try {
+          const snap = await getDoc(doc(db, 'questions', id));
+          if (snap.exists()) {
+            reviewIndexRef.current = idx;
+            setCurrentQuestion(normalizeQuestion({ id: snap.id, ...snap.data() }));
+            setQuestionSource('db');
+            return;
+          }
+        } catch (e) {
+          console.warn('Tekrar sorusu yüklenemedi:', e);
+        }
+      }
+      // Liste bitti → tekrar oturumunu sonlandır
+      reviewIndexRef.current = idx;
+      const st = reviewStateRef.current;
+      if (!st.finalized) {
+        st.finalized = true;
+        success('Tekrar Bitti! 🎉', `${st.correct}/${st.answered} soruyu doğru çözdün.`);
+        navigate('/student/wrong-answers');
+      } else {
+        setCurrentQuestion(null);
+      }
+    } finally {
+      setLoading(false);
+      setIsChangingQuestion(false);
+    }
+  }, [navigate, success]);
+
+  // Mod'a göre bir sonraki soruyu getirir (normal/ödev: adaptif, tekrar: id listesi).
+  const advanceQuestion = (isCorrect, givenAnswer, duration) => {
+    if (reviewMode) return fetchReviewQuestion();
+    return fetchAdaptiveQuestion(isCorrect, givenAnswer, duration);
+  };
+
+  // Tekrar modunda her çözülen sorunun sonucunu sayar.
+  const recordReviewResult = (wasCorrect) => {
+    if (!reviewMode) return;
+    const st = reviewStateRef.current;
+    st.answered += 1;
+    if (wasCorrect) st.correct += 1;
+  };
 
   useEffect(() => {
     const initData = async () => {
@@ -303,7 +440,26 @@ export default function Quiz() {
       } else if (user && !user.uid) {
         console.warn('Auth currentUser present but no uid in Quiz.initData', user);
       }
-      await fetchAdaptiveQuestion(null);
+      // Ödev modunda ise ilgili ödev dökümanını yükle (hedef soru sayisi icin)
+      if (assignmentId) {
+        try {
+          const aSnap = await getDoc(doc(db, 'assignments', assignmentId));
+          if (aSnap.exists()) {
+            const aData = { id: aSnap.id, ...aSnap.data() };
+            assignmentRef.current = aData;
+            setAssignment(aData);
+          }
+        } catch (err) {
+          console.warn('Ödev bilgisi yüklenemedi:', err);
+        }
+      }
+      if (reviewMode) {
+        reviewIdsRef.current = reviewIds;
+        reviewStateRef.current = { answered: 0, correct: 0, total: reviewIds.length, finalized: false };
+        await fetchReviewQuestion();
+      } else {
+        await fetchAdaptiveQuestion(null);
+      }
     };
     initData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -330,6 +486,19 @@ export default function Quiz() {
     setQuestionStartTime(Date.now()); // Yeni soru geldiğinde zamanlayıcıyı sıfırla
   }, [currentQuestion]);
 
+  // Soru değişince favori durumunu Firestore'dan senkronize et
+  useEffect(() => {
+    let cancelled = false;
+    setIsBookmarked(false);
+    const qid = currentQuestion?.id;
+    const uid = auth.currentUser?.uid;
+    if (!qid || !uid) return;
+    getDoc(doc(db, 'bookmarks', `${uid}_${qid}`))
+      .then(snap => { if (!cancelled) setIsBookmarked(snap.exists()); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [currentQuestion?.id]);
+
   useEffect(() => {
     if (loading || isChangingQuestion || isAnswering || !currentQuestion || aiPanelOpen || wrongAnswered) return;
 
@@ -345,6 +514,82 @@ export default function Quiz() {
     return () => clearInterval(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft, isAnswering, loading, isChangingQuestion, currentQuestion, aiPanelOpen, wrongAnswered]);
+
+  // --- ÖDEV MODU ---
+  // Hedef soru sayisina ulasinca assignment_submissions'a tek dökümanlik sonuç yazar.
+  const finalizeAssignment = async (st) => {
+    const uid = auth.currentUser?.uid;
+    const a = assignmentRef.current;
+    if (!uid || !a) return;
+    try {
+      await setDoc(doc(db, 'assignment_submissions', `${a.id}_${uid}`), {
+        assignmentId: a.id,
+        studentId: uid,
+        teacherId: a.teacherId || null,
+        subject: a.subject || subject,
+        correctCount: st.correct,
+        totalCount: st.answered,
+        score: st.answered > 0 ? Math.round((st.correct / st.answered) * 100) : 0,
+        completedAt: safeServerTimestamp(),
+      }, { merge: true });
+    } catch (err) {
+      console.error('Ödev sonucu kaydedilemedi:', err);
+    }
+  };
+
+  // Her cözülen soru sonrasi cagrilir; hedefe ulasilinca ödevi tamamlar.
+  const recordAssignmentResult = (wasCorrect) => {
+    if (!assignmentId) return;
+    const st = assignmentStateRef.current;
+    if (st.finalized) return;
+    st.answered += 1;
+    if (wasCorrect) st.correct += 1;
+    const target = assignmentRef.current?.questionCount || 5;
+    if (st.answered >= target) {
+      st.finalized = true; // senkron: bekleyen fetch'ler bunu görüp atlar
+      finalizeAssignment(st).then(() => {
+        // Son cevabın recordAnswer'ı tamamlansın diye kısa gecikme, sonra özet ekranı
+        setTimeout(() => endSession(), 700);
+      });
+    }
+  };
+
+  // Mevcut soruyu favorilere ekler/çıkarır (doc id: `${uid}_${questionId}`)
+  const handleToggleBookmark = async () => {
+    const uid = auth.currentUser?.uid;
+    const q = currentQuestion;
+    if (!uid || !q?.id || bookmarkBusy) return;
+    setBookmarkBusy(true);
+    const ref = doc(db, 'bookmarks', `${uid}_${q.id}`);
+    try {
+      if (isBookmarked) {
+        await deleteDoc(ref);
+        setIsBookmarked(false);
+        success('Favorilerden Çıkarıldı', 'Soru favori listenden kaldırıldı.');
+      } else {
+        await setDoc(ref, {
+          studentId: uid,
+          questionId: q.id,
+          subject: subject || 'Genel',
+          questionText: q.text || '',
+          options: Array.isArray(q.options) ? q.options : [],
+          correctAnswer: q.correctAnswer ?? null,
+          explanation: q.explanation ?? null,
+          topic: q.topic ?? null,
+          difficulty: q.difficulty ?? null,
+          source: questionSource || 'db',
+          createdAt: safeServerTimestamp(),
+        });
+        setIsBookmarked(true);
+        success('Favorilere Eklendi ⭐', 'Soru favori listene eklendi.');
+      }
+    } catch (err) {
+      console.error('Favori işlemi başarısız:', err);
+      error('Hata', 'İşlem tamamlanamadı, lütfen tekrar dene.');
+    } finally {
+      setBookmarkBusy(false);
+    }
+  };
 
   const handleHintRequest = async () => {
     if (hintLoading) return;
@@ -371,6 +616,101 @@ export default function Quiz() {
     }
   };
 
+  // Cevabı sunucuya kaydeder (recordAnswer) ve oturum istatistiklerini biriktirir.
+  // Her soru için terminal sonuçta bir kez çağrılır (doğru / 2. yanlış / boş).
+  // recordAnswer başarısız olursa (Cloud Functions deploy yoksa, CORS, vb.)
+  // istemci user_logs'a yazarak istatistik/seri/XP'nin bozulmamasını garanti eder.
+  const sendRecord = async ({ isCorrect = false, isSkipped = false, attemptNumber = 1, durationSec = 0 }) => {
+    const q = currentQuestionRef.current;
+    const sess = sessionRef.current;
+    sess.answered += 1;
+    if (isCorrect) sess.correct += 1;
+
+    // Yerel XP tahmini — recordAnswer çalışmazsa fallback'te kullanılır (sunucu da
+    // aynı formülü kullanır: doğru 10 + ilk denemede ekstra 5; yanlış 2; boş 0).
+    const localXp = isSkipped ? 0 : isCorrect ? (10 + (Number(attemptNumber) === 1 ? 5 : 0)) : 2;
+
+    try {
+      const delta = await recordAnswer({
+        questionId: q?.id || null,
+        subject,
+        topic: q?.topic || null,
+        subTopic: q?.sub_topic || null,
+        isCorrect,
+        isSkipped,
+        attemptNumber,
+        durationSec,
+      });
+      sess.xp += delta.xpGained || 0;
+      if (delta.streak) {
+        sess.streakCount = delta.streak.count ?? sess.streakCount;
+        if (delta.streak.milestone) {
+          sess.streakMilestone = delta.streak.milestone;
+          celebrate('milestone');
+        }
+        if (delta.streak.freezeEarned) success('Dondurma Kazandın ❄️', 'Bir seri dondurma kazandın.');
+      }
+      if (delta.questsCompleted?.length && delta.dailyQuests?.quests) {
+        delta.questsCompleted.forEach((id) => {
+          const quest = delta.dailyQuests.quests.find((x) => x.id === id);
+          if (quest && !sess.questsCompleted.includes(quest.title)) {
+            sess.questsCompleted.push(quest.title);
+            celebrate('quest');
+            success('Görev Tamamlandı 🎯', quest.title);
+          }
+        });
+      }
+      if (delta.newBadges?.length) {
+        delta.newBadges.forEach((b) => {
+          if (!sess.newBadges.includes(b)) sess.newBadges.push(b);
+        });
+        celebrate('badge');
+      }
+    } catch (err) {
+      // Fallback: Functions çalışmıyor → istemci user_logs'a yazsın ki
+      // UserStatsContext loglardan istatistik + seri + bugün-çözülen'i türetebilsin.
+      console.warn('recordAnswer başarısız, istemci fallback ile user_logs yazılıyor:', err.message);
+      sess.xp += localXp;
+      try {
+        const uid = auth.currentUser?.uid;
+        if (uid) {
+          await addDoc(collection(db, 'user_logs'), {
+            studentId: uid,
+            teacherId: userData?.teacherId || null,
+            subject,
+            sub_topic: q?.sub_topic || q?.topic || 'Genel',
+            questionId: q?.id || null,
+            isCorrect: !!isCorrect,
+            isSkipped: !!isSkipped,
+            skipped: !!isSkipped,
+            timeSpent: Number(durationSec) || 0,
+            duration: Number(durationSec) || 0,
+            attemptNumber: Number(attemptNumber) || 1,
+            xp: localXp,
+            timestamp: safeServerTimestamp(),
+          });
+        }
+      } catch (logErr) {
+        console.error('user_logs fallback yazımı da başarısız:', logErr);
+      }
+    }
+  };
+
+  // Turu bitirir: özet ekranını açar. Seri için bağlamdaki birleşik değeri kullanır
+  // (recordAnswer başarısız olsa bile her yerle tutarlı kalır).
+  const endSession = () => {
+    setSummaryData({
+      ...sessionRef.current,
+      streakCount: stats?.streakDays || sessionRef.current.streakCount || 0,
+    });
+    setSummaryOpen(true);
+  };
+
+  const closeSummary = () => {
+    setSummaryOpen(false);
+    navigate(assignmentId ? '/student/assignments' : '/student');
+  };
+
   const handleOptionClick = async (option) => {
     if (isAnswering || !userData || isChangingQuestion) return;
 
@@ -382,23 +722,6 @@ export default function Quiz() {
     // Harcanan süreyi hesapla (saniye)
     const timeSpentSec = Math.round((Date.now() - questionStartTime) / 1000);
 
-    // Ortak log verisi — her durumda kullanılacak zengin veri yapısı
-    const buildLogData = (correct, selected, attemptNo) => ({
-      studentId: auth.currentUser?.uid,
-      teacherId: userData.teacherId || null,
-      subject: subject,
-      questionId: currentQuestion.id,
-      questionText: currentQuestion.text || '',
-      selectedOption: selected,
-      correctAnswer: currentQuestion.correctAnswer || null,
-      isCorrect: correct,
-      difficulty: currentQuestion.difficulty || 'medium',
-      grade: userData?.grade || null,
-      timeSpent: timeSpentSec,
-      attemptNumber: attemptNo,
-      timestamp: safeServerTimestamp()
-    });
-
     if (isCorrect) {
       setIsAnswering(true);
       setShowSuccess(true);
@@ -406,52 +729,26 @@ export default function Quiz() {
       setWrongAttempts(0);
       setFirstWrongOption(null);
       setWrongCount(prev => Math.max(prev - 1, 0));
-      confetti({
-        particleCount: 150,
-        spread: 80,
-        origin: { y: 0.6 },
-        colors: ['#3b82f6', '#8b5cf6', '#10b981'],
-        zIndex: 100
-      });
+      celebrate('correct');
 
-      try {
-        const uid = auth.currentUser?.uid;
-        if (!uid) {
-          console.warn('No authenticated uid available when saving success log');
-        } else {
-          // Zengin log kaydı — doğru cevap
-          await addDoc(collection(db, 'user_logs'), buildLogData(true, option, wrongAttempts + 1));
-          const userRef = doc(db, 'users', uid);
-          await updateDoc(userRef, {
-            "stats.totalSolved": increment(1),
-            "stats.correctAnswers": increment(1)
-          });
-        }
-      } catch (err) {
-        console.error("Veri kaydetme hatası:", err);
-      }
+      sendRecord({ isCorrect: true, attemptNumber: wrongAttempts + 1, durationSec: timeSpentSec });
+
+      recordAssignmentResult(true);
+      recordReviewResult(true);
 
       setTimeout(() => {
-        fetchAdaptiveQuestion(true).then(() => {
+        if (assignmentStateRef.current.finalized) return; // ödev bitti, sonraki soruyu yükleme
+        advanceQuestion(true, option, timeSpentSec).then(() => {
           setQuestionCount(prev => prev + 1);
           resetQuestionState();
         });
       }, 2000);
 
     } else if (newAttempts === 1) {
-      // ── İLK YANLIŞ DENEME — artık log kaydediliyor! ──
+      // ── İLK YANLIŞ DENEME — yalnızca UI; kayıt 2. yanlışta (terminal) yapılır ──
       setFirstWrongOption(option);
       setWrongAttempts(1);
       setWrongCount(prev => prev + 1);
-
-      try {
-        const uid = auth.currentUser?.uid;
-        if (uid) {
-          await addDoc(collection(db, 'user_logs'), buildLogData(false, option, 1));
-        }
-      } catch (err) {
-        console.error("İlk yanlış log kaydetme hatası:", err);
-      }
 
       setTimeout(() => {
         setSelectedOption(null);
@@ -463,23 +760,33 @@ export default function Quiz() {
       setWrongAttempts(2);
       setWrongCount(prev => prev + 1);
       setAutoOpenAI(true);
+      celebrate('wrong');
 
-      try {
-        const uid = auth.currentUser?.uid;
-        if (!uid) {
-          console.warn('No authenticated uid available when saving failure log');
-        } else {
-          // Zengin log kaydı — ikinci yanlış
-          await addDoc(collection(db, 'user_logs'), buildLogData(false, option, 2));
-          const userRef = doc(db, 'users', uid);
-          await updateDoc(userRef, {
-            "stats.totalSolved": increment(1)
-          });
-        }
-      } catch (err) {
-        console.error("Veri kaydetme hatası:", err);
-      }
+      sendRecord({ isCorrect: false, attemptNumber: 2, durationSec: timeSpentSec });
+
+      recordAssignmentResult(false);
+      recordReviewResult(false);
     }
+  };
+
+  const handleSkipQuestion = async () => {
+    if (isAnswering || !userData || isChangingQuestion) return;
+
+    setIsAnswering(true);
+    setSelectedOption(null);
+
+    const timeSpentSec = Math.round((Date.now() - questionStartTime) / 1000);
+
+    sendRecord({ isSkipped: true, attemptNumber: 1, durationSec: timeSpentSec });
+
+    recordAssignmentResult(false);
+    recordReviewResult(false);
+    if (assignmentStateRef.current.finalized) return; // ödev bitti
+
+    advanceQuestion(false, null, timeSpentSec).then(() => {
+      setQuestionCount(prev => prev + 1);
+      resetQuestionState();
+    });
   };
 
   const resetQuestionState = () => {
@@ -497,8 +804,10 @@ export default function Quiz() {
   };
 
   const goToNext = () => {
+    if (assignmentStateRef.current.finalized) return; // ödev bitti
     if (wrongAnswered) {
-      fetchAdaptiveQuestion(false).then(() => {
+      const timeSpentSec = Math.round((Date.now() - questionStartTime) / 1000);
+      advanceQuestion(false, selectedOption || firstWrongOption, timeSpentSec).then(() => {
         setQuestionCount(prev => prev + 1);
         resetQuestionState();
       });
@@ -509,8 +818,11 @@ export default function Quiz() {
 
   const renderContent = (text) => {
     if (!text) return null;
+    // Yazar $...$ kullanmadıysa çıplak LaTeX desenlerini otomatik sar — eski
+    // seed verilerindeki "\frac{d}{dx}", "x^2" gibi formüller de render olsun.
+    const normalized = autoWrapLatex(String(text));
     const regex = /(\$.*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g;
-    const parts = String(text).split(regex);
+    const parts = normalized.split(regex);
     
     return parts.map((part, index) => {
       if (!part) return null;
@@ -560,25 +872,25 @@ export default function Quiz() {
         </div>
 
         {/* Header Skeleton */}
-        <div className="w-full px-6 pt-10 pb-4 flex items-center justify-between z-10 relative opacity-50">
-          <div className="w-24 h-6 bg-white/10 rounded-md animate-pulse"></div>
-          <div className="w-32 h-6 bg-white/10 rounded-md animate-pulse"></div>
-          <div className="w-20 h-8 bg-white/10 rounded-xl animate-pulse"></div>
+        <div className="w-full px-6 pt-10 pb-4 flex items-center justify-between z-10 relative" aria-busy="true">
+          <Skeleton width={96} height={24} radius="8px" />
+          <Skeleton width={128} height={24} radius="8px" />
+          <Skeleton width={80} height={32} radius="12px" />
         </div>
 
         {/* Card Skeleton */}
         <div className="flex-1 flex items-center justify-center p-4 sm:p-6 z-10 relative w-full max-w-4xl mx-auto">
           <div className="w-full p-8 md:p-10 ds-card !rounded-3xl shadow-[0_8px_40px_rgba(0,0,0,0.35)] relative">
-            <div className="w-3/4 h-8 bg-white/10 rounded-md animate-pulse mb-6"></div>
-            <div className="w-1/2 h-8 bg-white/10 rounded-md animate-pulse mb-10"></div>
+            <div className="mb-6"><Skeleton width="75%" height={32} /></div>
+            <div className="mb-10"><Skeleton width="50%" height={32} /></div>
             <div className="flex flex-col gap-3">
               {[1, 2, 3, 4, 5].map((i) => (
-                <div key={i} className="w-full h-16 bg-[#1e293b]/40 rounded-2xl animate-pulse"></div>
+                <Skeleton key={i} height={64} radius="16px" />
               ))}
             </div>
             <div className="mt-8 flex justify-center">
               <div className="flex items-center gap-2 text-indigo-400">
-                <Loader2 size={20} className="animate-spin" />
+                <Loader2 size={20} className="animate-spin" aria-hidden="true" />
                 <span className="text-sm">Yapay Zeka Soru Hazırlıyor...</span>
               </div>
             </div>
@@ -591,15 +903,20 @@ export default function Quiz() {
   if (!currentQuestion) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0B0F1A] text-blue-100 p-6">
-        <div className="w-full max-w-md p-8 text-center border border-blue-500/20 backdrop-blur-md bg-[#0f172a]/80 shadow-[0_0_30px_rgba(59,130,246,0.1)] rounded-2xl">
-          <BrainCircuit size={48} className="mx-auto mb-4 text-blue-400 opacity-50" />
+        <div className="w-full max-w-md p-8 text-center border border-blue-500/20 backdrop-blur-md bg-[#0f172a]/80 shadow-[0_0_30px_rgba(59,130,246,0.1)] rounded-2xl" role="alert">
+          <BrainCircuit size={48} className="mx-auto mb-4 text-blue-400 opacity-50" aria-hidden="true" />
           <h2 className="text-2xl font-bold mb-2">Soru Bulunamadı</h2>
           <p className="text-blue-200/60 mb-6 text-sm">
             Görünüşe göre havuzumuzda size uygun soru kalmadı ve yapay zeka şu an üretim yapamıyor.
           </p>
-          <button onClick={() => navigate('/student')} className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg shadow-lg w-full transition-all">
-            Panoya Dön
-          </button>
+          <div className="flex flex-col gap-2">
+            <button onClick={() => fetchAdaptiveQuestion(null)} className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg shadow-lg w-full transition-all">
+              Tekrar Dene
+            </button>
+            <button onClick={() => navigate('/student')} className="px-6 py-3 bg-white/5 hover:bg-white/10 text-blue-200 rounded-lg w-full transition-all">
+              Panoya Dön
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -636,14 +953,19 @@ export default function Quiz() {
 
       {/* ── Header ── */}
       <div className="w-full px-6 pt-10 pb-4 flex items-center justify-between z-10 relative">
-        <button onClick={() => navigate('/student')} className="flex items-center gap-2 text-blue-300 hover:text-white transition-colors group">
-          <ChevronLeft size={20} className="group-hover:-translate-x-1 transition-transform" /> 
-          <span className="font-medium text-sm">Panoya Dön</span>
+        <button
+          onClick={() => (sessionRef.current.answered > 0 ? endSession() : navigate('/student'))}
+          className="flex items-center gap-2 text-blue-300 hover:text-white transition-colors group"
+        >
+          <ChevronLeft size={20} className="group-hover:-translate-x-1 transition-transform" />
+          <span className="font-medium text-sm">
+            {sessionRef.current.answered > 0 ? 'Turu Bitir' : 'Panoya Dön'}
+          </span>
         </button>
-        
+
         <div className="flex flex-col items-center">
           <div className="font-bold tracking-widest text-[#F8FAFC]">
-            {subject.toUpperCase()}
+            {reviewMode ? 'TEKRAR ÇÖZ' : subject.toUpperCase()}
           </div>
           <div className="flex items-center gap-3 mt-1.5">
             {/* Seviye Rozeti */}
@@ -668,15 +990,20 @@ export default function Quiz() {
         </div>
 
         {/* Timer */}
-        <div className={`px-4 py-1.5 rounded-xl border bg-white/5 font-mono text-xl transition-all duration-300 backdrop-blur-sm flex items-center justify-center min-w-[90px] ${getTimerColor()}`}>
+        <div
+          role="timer"
+          aria-label={`Kalan süre: ${timeLeft} saniye`}
+          className={`px-4 py-1.5 rounded-xl border bg-white/5 font-mono text-xl transition-all duration-300 backdrop-blur-sm flex items-center justify-center min-w-[90px] ${getTimerColor()}`}>
           {formatTime(timeLeft)}
         </div>
       </div>
 
       {/* ── Quiz Card ── */}
-      <div className="flex-1 flex items-center justify-center p-4 sm:p-6 z-10 relative w-full max-w-4xl mx-auto">
+      {/* Uzun sorularda iç-kaydırma: items-start + overflow-y-auto;
+          dış konteyner görsel efektler için overflow-hidden kalır */}
+      <div className="flex-1 flex items-start justify-center p-4 sm:p-6 z-10 relative w-full max-w-4xl mx-auto overflow-y-auto">
         <AnimatePresence mode="wait">
-          <motion.div
+          <Motion.div
             key={currentQuestion.id}
             initial={{ opacity: 0, x: 50, scale: 0.97 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
@@ -684,17 +1011,36 @@ export default function Quiz() {
             transition={{ duration: 0.4, ease: 'easeOut' }}
             className="w-full p-8 md:p-10 ds-card !rounded-3xl shadow-[0_8px_40px_rgba(0,0,0,0.35)] relative"
           >
+            {/* Favori (bookmark) butonu */}
+            <button
+              type="button"
+              onClick={handleToggleBookmark}
+              disabled={bookmarkBusy}
+              aria-pressed={isBookmarked}
+              aria-label={isBookmarked ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+              className={`absolute top-4 right-4 z-30 p-2 rounded-xl border transition-colors disabled:opacity-40 ${
+                isBookmarked
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                  : 'border-white/10 bg-white/5 text-slate-400 hover:text-amber-300 hover:border-amber-500/30'
+              }`}
+            >
+              <Star size={18} fill={isBookmarked ? 'currentColor' : 'none'} />
+            </button>
+
             {/* Overlay if changing question */}
             {isChangingQuestion && (
-              <div className="absolute inset-0 bg-[#0B0F1A]/50 backdrop-blur-sm rounded-3xl z-40 flex flex-col items-center justify-center">
-                <Loader2 size={36} className="text-indigo-400 animate-spin mb-3" />
+              <div className="absolute inset-0 bg-[#0B0F1A]/50 backdrop-blur-sm rounded-3xl z-40 flex flex-col items-center justify-center" role="status" aria-live="polite">
+                <Loader2 size={36} className="text-indigo-400 animate-spin mb-3" aria-hidden="true" />
                 <p className="text-sm text-indigo-300 font-medium animate-pulse">Sıradaki Soru Hazırlanıyor...</p>
               </div>
             )}
 
             {/* Success badge */}
-            <div className={`absolute -top-6 left-1/2 -translate-x-1/2 bg-gradient-to-r from-emerald-400 to-emerald-600 text-white px-8 py-2 md:py-3 rounded-full font-bold shadow-[0_0_30px_rgba(16,185,129,0.5)] transition-all duration-500 text-lg md:text-xl flex items-center gap-2 z-50 ${showSuccess ? 'opacity-100 scale-100 -translate-y-4' : 'opacity-0 scale-50 pointer-events-none'}`}>
-              <span>🎉</span> Harika!
+            <div
+              role="status"
+              aria-live="polite"
+              className={`absolute -top-6 left-1/2 -translate-x-1/2 bg-gradient-to-r from-emerald-400 to-emerald-600 text-white px-8 py-2 md:py-3 rounded-full font-bold shadow-[0_0_30px_rgba(16,185,129,0.5)] transition-all duration-500 text-lg md:text-xl flex items-center gap-2 z-50 ${showSuccess ? 'opacity-100 scale-100 -translate-y-4' : 'opacity-0 scale-50 pointer-events-none'}`}>
+              <span aria-hidden="true">🎉</span> {showSuccess ? 'Harika! Doğru cevap.' : 'Harika!'}
             </div>
 
             {showLevelUpBanner && (
@@ -718,8 +1064,8 @@ export default function Quiz() {
               </h2>
             </div>
 
-            {/* ── Hint Button ── */}
-            <div className="mb-6">
+            {/* ── Hint and Skip Buttons ── */}
+            <div className="mb-6 flex gap-3 flex-wrap">
               <button
                 onClick={handleHintRequest}
                 disabled={isAnswering}
@@ -732,10 +1078,18 @@ export default function Quiz() {
                 {hintLoading ? 'AI İpucu Üretiyor...' : showHint ? 'İpucunu Gizle' : "AI'dan İpucu Al"}
               </button>
 
+              <button
+                onClick={handleSkipQuestion}
+                disabled={isAnswering || isChangingQuestion}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-500/30 bg-slate-500/8 hover:bg-slate-500/15 hover:border-slate-400/50 text-slate-300 text-sm font-medium transition-all duration-200 disabled:opacity-40"
+              >
+                Boş Bırak ve Geç
+              </button>
+
               {/* Hint Box */}
               <AnimatePresence>
                 {showHint && (
-                  <motion.div
+                  <Motion.div
                     initial={{ opacity: 0, height: 0, marginTop: 0 }}
                     animate={{ opacity: 1, height: 'auto', marginTop: '0.75rem' }}
                     exit={{ opacity: 0, height: 0, marginTop: 0 }}
@@ -753,7 +1107,7 @@ export default function Quiz() {
                         </p>
                       </div>
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 )}
               </AnimatePresence>
             </div>
@@ -784,11 +1138,21 @@ export default function Quiz() {
                   icon = <XCircle size={20} className="text-red-400/80" />;
                 }
 
+                let statusLabel = '';
+                if (isLocked) {
+                  if (opt === currentQuestion.correctAnswer) statusLabel = ' — doğru cevap';
+                  else if (opt === selectedOption && !showSuccess) statusLabel = ' — seçtiğin yanlış cevap';
+                } else if (isFirstWrong) {
+                  statusLabel = ' — ilk yanlış denemen';
+                }
+
                 return (
-                  <motion.button
+                  <Motion.button
                     key={idx}
                     disabled={isLocked}
                     onClick={() => handleOptionClick(opt)}
+                    aria-label={`${letter} şıkkı: ${opt}${statusLabel}`}
+                    aria-pressed={opt === selectedOption}
                     whileHover={!isLocked ? { x: 4 } : {}}
                     transition={{ type: 'spring', stiffness: 400, damping: 25 }}
                     className={`w-full p-4 md:p-5 rounded-2xl text-left flex items-center justify-between transition-all duration-300 group ${btnClass}`}
@@ -800,15 +1164,44 @@ export default function Quiz() {
                       <span className="text-base md:text-lg leading-relaxed flex-1">{renderContent(opt)}</span>
                     </div>
                     {icon && <div className="ml-4">{icon}</div>}
-                  </motion.button>
+                  </Motion.button>
                 );
               })}
             </div>
 
+            {/* ── Çözüm Açıklaması (cevap verildikten sonra) ── */}
+            <AnimatePresence>
+              {(showSuccess || wrongAnswered) && currentQuestion.explanation && (
+                <Motion.div
+                  initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                  animate={{ opacity: 1, height: 'auto', marginTop: '1rem' }}
+                  exit={{ opacity: 0, height: 0, marginTop: 0 }}
+                  transition={{ duration: 0.28, ease: 'easeInOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="p-4 rounded-xl border border-indigo-500/25 bg-indigo-500/8 backdrop-blur-sm">
+                    <div className="flex items-start gap-2.5">
+                      <BookOpen size={16} className="text-indigo-400 flex-shrink-0 mt-0.5" />
+                      <div className="text-indigo-100/90 text-sm leading-relaxed">
+                        <div className="font-semibold text-indigo-300 mb-1">Çözüm</div>
+                        {renderContent(currentQuestion.explanation)}
+                      </div>
+                    </div>
+                  </div>
+                </Motion.div>
+              )}
+            </AnimatePresence>
+
             {/* ── Navigation Buttons ── */}
             <div className="flex items-center justify-between mt-6 pt-4 border-t border-white/10">
               <div className="text-sm text-slate-400 flex items-center gap-2">
-                 <span className="px-2 py-1 bg-white/5 rounded-md text-xs font-mono">#{questionCount}</span>
+                 <span className="px-2 py-1 bg-white/5 rounded-md text-xs font-mono">
+                   {assignment
+                     ? `📋 Ödev: ${questionCount} / ${assignment.questionCount || 5}`
+                     : reviewMode
+                       ? `🔁 Tekrar: ${questionCount} / ${reviewStateRef.current.total || reviewIds.length}`
+                       : `#${questionCount}`}
+                 </span>
               </div>
 
               <div className="flex items-center gap-2">
@@ -837,7 +1230,7 @@ export default function Quiz() {
               </div>
             </div>
 
-          </motion.div>
+          </Motion.div>
         </AnimatePresence>
       </div>
 
@@ -848,6 +1241,9 @@ export default function Quiz() {
         onAutoOpenHandled={() => setAutoOpenAI(false)}
         onPanelToggle={setAiPanelOpen}
       />
+
+      {/* ── Oturum-Sonu Özet ── */}
+      <SessionSummary isOpen={summaryOpen} onClose={closeSummary} summary={summaryData} />
     </div>
   );
 }

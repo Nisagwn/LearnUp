@@ -1,6 +1,6 @@
-// ─── Gemini Service (Backend Proxy - Firebase Cloud Functions) ──────────────
+// ─── AI Service (Backend Proxy - Firebase Cloud Functions) ──────────────
 // frontend (Tarayıcı) artık direkt Google sunucularıyla konuşmuyor.
-// Bunun yerine Firebase Cloud Function (getGeminiResponse) üzerinden gidiyor.
+// Bunun yerine Firebase Cloud Function (getAIResponse) üzerinden gidiyor.
 // Bu sayede API Key güvenliği Secrets Manager ile sağlanmış oluyor.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -11,22 +11,19 @@ import { doc, updateDoc, arrayUnion, serverTimestamp, increment, collection, set
 const IS_DEV = import.meta.env.DEV;
 const FIREBASE_PROJECT_ID = "learnup-3cdb7";
 
-const USE_EMULATOR = import.meta.env.VITE_USE_EMULATOR === 'true';
-const BACKEND_BASE = USE_EMULATOR 
-  ? `http://127.0.0.1:5001/${FIREBASE_PROJECT_ID}/us-central1`
-  : (import.meta.env.VITE_BACKEND_BASE_URL || `https://us-central1-${FIREBASE_PROJECT_ID}.cloudfunctions.net`);
-const API_URL = `${BACKEND_BASE.replace(/\/$/, '')}/getGeminiResponse`;
+const BACKEND_BASE = import.meta.env.VITE_BACKEND_BASE_URL || (IS_DEV ? `http://127.0.0.1:5001/${FIREBASE_PROJECT_ID}/us-central1` : `https://us-central1-${FIREBASE_PROJECT_ID}.cloudfunctions.net`);
+const API_URL = `${BACKEND_BASE.replace(/\/$/, '')}/getAIResponse`;
 
 // System instruction — konuşmanın ilk bağlamını oluşturur
 const SYSTEM_HISTORY = [
   {
     role: 'user',
-    parts: [{ text: 'Sen kimsin ve nasıl yardım edeceksin?' }],
+    content: 'Sen kimsin ve nasıl yardım edeceksin?'
   },
   {
-    role: 'model',
-    parts: [{ text: 'Ben LearnUp AI Asistan! Türk lise öğrencilerine matematik, fizik, kimya, biyoloji, edebiyat, tarih, coğrafya ve felsefe konularında Türkçe yardım ediyorum. Adım adım açıklar, örnekler veririm. Nasıl yardımcı olabilirim?' }],
-  },
+    role: 'assistant',
+    content: 'Ben LearnUp AI Asistan! Türk lise öğrencilerine matematik, fizik, kimya, biyoloji, edebiyat, tarih, coğrafya ve felsefe konularında Türkçe yardım ediyorum. Adım adım açıklar, örnekler veririm. Nasıl yardımcı olabilirim?'
+  }
 ];
 
 /**
@@ -147,6 +144,7 @@ class ChatSession {
         const finalMessage = buildContextualMessage(userMessage, quizContext);
         const slicedHistory = this.history.slice(-5);
 
+        const startTime = Date.now();
         const response = await fetch(API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -158,7 +156,11 @@ class ChatSession {
 
         if (!response.ok) {
           let errBody = {};
-          try { errBody = await response.json(); } catch (_) {}
+          try {
+            errBody = await response.json();
+          } catch (_err) {
+            errBody = {};
+          }
           const status = response.status;
           const errMsg = errBody?.error || response.statusText;
 
@@ -176,8 +178,8 @@ class ChatSession {
         const userMsgObj = { id: Date.now() - 1000, sender: 'user', text: userMessage, time: new Date() };
         const botMsgObj = { id: Date.now(), sender: 'bot', text: replyText, time: new Date() };
 
-        this.history.push({ role: 'user', parts: [{ text: userMessage }] });
-        this.history.push({ role: 'model', parts: [{ text: replyText }] });
+        this.history.push({ role: 'user', content: userMessage });
+        this.history.push({ role: 'assistant', content: replyText });
 
         // Firestore'a kaydet
         if (this.uid) {
@@ -187,6 +189,12 @@ class ChatSession {
               if (newId) this.chatId = newId;
             })
             .catch(err => console.error('Error saving chat message to Firestore:', err));
+        }
+
+        const duration = Date.now() - startTime;
+        const minDuration = 450;
+        if (duration < minDuration) {
+          await new Promise(resolveDelay => setTimeout(resolveDelay, minDuration - duration));
         }
 
         resolve(replyText);

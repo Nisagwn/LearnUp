@@ -1,18 +1,20 @@
 .app-layout {
   display: flex;
-  min-height: 100vh;
+  /* position:fixed + inset:0 -> .app-layout her zaman tam viewport olur;
+     html/body/#root yukseklik zincirine bagimli kalmaz, altta siyah bant kalmaz. */
+  position: fixed;
+  inset: 0;
   background-color: var(--bg-main);
-  position: relative;
-  overflow: hidden;
+  /* clip -> scroll kapsayicisi olusturmaz; stray scrollIntoView bile
+     bu kabugu kaydiramaz, icerik yukari kaymaz. */
+  overflow: clip;
 }
 
 .app-layout::before {
   content: "";
   position: absolute;
-  top: -10vw;
-  left: -10vw;
-  width: 40vw;
-  height: 40vw;
+  top: -10vw; left: -10vw;
+  width: 40vw; height: 40vw;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(99, 102, 241, 0.15) 0%, transparent 70%);
   filter: blur(80px);
@@ -23,10 +25,8 @@
 .app-layout::after {
   content: "";
   position: absolute;
-  bottom: -10vw;
-  right: -10vw;
-  width: 30vw;
-  height: 30vw;
+  bottom: -10vw; right: -10vw;
+  width: 30vw; height: 30vw;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(139, 92, 246, 0.1) 0%, transparent 70%);
   filter: blur(80px);
@@ -36,16 +36,41 @@
 
 .main-wrapper {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   z-index: 1;
-  padding: 1rem 1rem 1rem 0;
-  height: 100vh;
+  overflow: hidden;
 }
 
 .content-area {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  padding: 0.875rem 1.25rem;
+}
+
+@media (max-width: 1024px) {
+  .content-area { padding: 0.75rem 1rem; }
+}
+
+@media (max-width: 640px) {
+  .content-area { padding: 0.5rem 0.75rem; }
+  .app-layout { flex-direction: column; }
+}
+
+.page-scrollable {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  box-sizing: border-box;
   overflow-y: auto;
-  padding: 1rem 2rem;
-  margin-top: 1rem;
+  /* Scrollbar yeri her zaman ayrilir: kisa/uzun sayfa gecisinde
+     (orn. chatbot -> dashboard) icerik yana kaymaz. */
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
 }

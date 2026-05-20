@@ -1,15 +1,14 @@
 import React from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion as Motion } from 'framer-motion';
 import Sidebar from './Sidebar';
-import Header from './Header';
 import FloatingAI from './FloatingAI';
 import './Layout.css';
 
 const pageVariants = {
-  initial: { opacity: 0, y: 14 },
-  animate: { opacity: 1, y: 0,  transition: { duration: 0.28, ease: [0.4, 0, 0.2, 1] } },
-  exit:    { opacity: 0, y: -8, transition: { duration: 0.18, ease: 'easeIn' } },
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: 0.22, ease: 'easeOut' } },
+  exit:    { opacity: 0, transition: { duration: 0.15, ease: 'easeIn' } },
 };
 
 export default function Layout({ userData }) {
@@ -19,19 +18,18 @@ export default function Layout({ userData }) {
     <div className="app-layout">
       <Sidebar userData={userData} />
       <div className="main-wrapper">
-        <Header userData={userData} />
         <main className="content-area">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div
+            <Motion.div
               key={location.pathname}
               variants={pageVariants}
               initial="initial"
               animate="animate"
               exit="exit"
-              style={{ height: '100%' }}
+              className="page-scrollable"
             >
               <Outlet />
-            </motion.div>
+            </Motion.div>
           </AnimatePresence>
         </main>
       </div>
