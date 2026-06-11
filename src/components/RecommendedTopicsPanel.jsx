@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lightbulb, ChevronRight } from 'lucide-react';
 import { useUserStats } from '../contexts/UserStatsContext';
+import { resolveSubject, CANONICAL_SUBJECTS_TR } from '../utils/subjects';
 import EmptyState from './ui/EmptyState';
 
 // Ustalık yüzdesine göre zayıflık etiketi
@@ -16,13 +17,24 @@ export default function RecommendedTopicsPanel() {
   const navigate = useNavigate();
   const { masteryScores } = useUserStats();
 
-  const weakest = useMemo(() => (
-    Object.entries(masteryScores || {})
-      .map(([subject, m]) => ({ subject, score: m.score || 0, solved: m.solved_count || 0 }))
+  const weakest = useMemo(() => {
+    // Kanonik derslere indirge: İngilizce anahtarları (History/Philosophy) TR'ye çevir,
+    // "Genel"/bilinmeyenleri ELE, aynı dersin EN+TR kopyalarını birleştir (ağırlıklı ortalama).
+    const byTr = {};
+    Object.entries(masteryScores || {}).forEach(([key, m]) => {
+      const { tr } = resolveSubject(key);
+      if (!CANONICAL_SUBJECTS_TR.includes(tr)) return; // Genel / gerçek ders olmayanları atla
+      const solved = m.solved_count || 0;
+      if (!byTr[tr]) byTr[tr] = { subject: tr, solved: 0, scoreSum: 0 };
+      byTr[tr].solved += solved;
+      byTr[tr].scoreSum += (m.score || 0) * solved;
+    });
+    return Object.values(byTr)
+      .map(s => ({ subject: s.subject, solved: s.solved, score: s.solved ? Math.round(s.scoreSum / s.solved) : 0 }))
       .filter(s => s.solved >= 3) // anlamlı veri eşiği
       .sort((a, b) => a.score - b.score)
-      .slice(0, 3)
-  ), [masteryScores]);
+      .slice(0, 3);
+  }, [masteryScores]);
 
   return (
     <section className="ds-card">

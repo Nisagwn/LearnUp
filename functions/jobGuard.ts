@@ -16,8 +16,8 @@ export enum JobStatus {
 }
 
 /**
- * A robust guard system to process a job exactly once, preventing duplicate 
- * Gemini API calls even if the Cloud Function is triggered multiple times simultaneously.
+ * A robust guard system to process a job exactly once, preventing duplicate
+ * AI API calls even if the Cloud Function is triggered multiple times simultaneously.
  * 
  * Requirements met:
  * - Each job should only be processed once
@@ -63,7 +63,7 @@ export const processAIJobOnce = async <T>({
     return null;
   }
 
-  // 3. We have the lock. Now execute the expensive Gemini API call.
+  // 3. We have the lock. Now execute the expensive AI API call.
   try {
     const result = await processFn();
     

@@ -39,3 +39,10 @@ export const ensureDailyState = () => postJson('ensureDailyState', {});
 
 /** Tamamlanmış bir günlük görevin ödülünü talep eder. */
 export const claimQuestReward = (questId) => postJson('claimQuestReward', { questId });
+
+/**
+ * Bugün için bir seri dondurması (freeze) harcar; güncel streak durumunu döndürür.
+ * Backend fonksiyon yolu 'useStreakFreeze'; client adı `use*` React-hooks lint'ini
+ * tetiklemesin diye `requestStreakFreeze`.
+ */
+export const requestStreakFreeze = () => postJson('useStreakFreeze', {});

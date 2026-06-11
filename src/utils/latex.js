@@ -14,15 +14,38 @@ const LATEX_TOKEN =
   /\\[a-zA-Z]+(?:\{[^{}]*\})*|[a-zA-Z0-9](?:\^|_)(?:\{[^{}]*\}|[a-zA-Z0-9]+)/g;
 
 /**
- * Eğer metin zaten `$` içeriyorsa (yazar elle sarmalamış) olduğu gibi döner.
- * Aksi halde LaTeX-benzeri her token'ı `$...$` ile sarar.
+ * Metni remark-math'in anlayacağı `$...$` / `$$...$$` biçimine getirir:
+ *  1) TeX delimiter'ları `\(...\)` ve `\[...\]` → `$...$` / `$$...$$`
+ *     (DB'deki birçok soru bu biçimde; remark-math bunları tanımaz → ham görünür).
+ *  2) Zaten `$` içeriyorsa (yazar sarmalamış) olduğu gibi döner.
+ *  3) Hiç delimiter yoksa çıplak LaTeX token'larını `$...$` ile sarar (eski seed).
  */
 export function autoWrapLatex(text) {
   if (text == null) return '';
-  const s = typeof text === 'string' ? text : String(text);
+  let s = typeof text === 'string' ? text : String(text);
   if (!s) return '';
-  if (s.includes('$')) return s; // yazar sarmaladıysa dokunma
-  // Regex.test() lastIndex'i kirletir — replace çağrısı için sıfırla
+
+  const hasDollar = s.includes('$');
+  const hasTexDelim = /\\[()[\]]/.test(s); // \( \) \[ \] (\{ \} hariç)
+
+  // 1a) Hatalı ÇİFT sarmalama: AI bazen "$\(...\)$" üretir ($ VE \( birlikte).
+  //     `$` zaten geçerli delimiter → fazlalık TeX paren/bracket'larını at.
+  //     (\left( \right) gibi komutlar etkilenmez; oradaki ( ) backslash'sızdır.)
+  if (hasDollar && hasTexDelim) {
+    return s.replace(/\\[()[\]]/g, '');
+  }
+
+  // 1b) Saf TeX delimiter → `$` / `$$` dönüşümü
+  if (hasTexDelim) {
+    s = s
+      .replace(/\\\[|\\\]/g, () => '$$')  // \[ \]  → $$  (display)
+      .replace(/\\\(|\\\)/g, () => '$');  // \( \)  → $   (inline)
+    return s;
+  }
+
+  if (hasDollar) return s; // yazar sarmaladıysa dokunma
+
+  // 3) Çıplak token sarma — Regex.test() lastIndex'i kirletir, sıfırla
   LATEX_TOKEN.lastIndex = 0;
   if (!LATEX_TOKEN.test(s)) return s;
   LATEX_TOKEN.lastIndex = 0;

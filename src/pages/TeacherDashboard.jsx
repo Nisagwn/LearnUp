@@ -1,18 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
-import { Users, AlertTriangle, TrendingUp, BarChart2, Key, Copy, Check, Plus, BookOpen, Activity, Sparkles, ShieldCheck, UserMinus, UserCheck, Search, Calendar, Megaphone, Trash2 } from 'lucide-react';
+import { Users, AlertTriangle, TrendingUp, BarChart2, Key, Copy, Check, Plus, BookOpen, Activity, Sparkles, ShieldCheck, UserMinus, UserCheck, Search, Calendar, Megaphone, Trash2, RefreshCw, XCircle } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line, AreaChart, Area } from 'recharts';
 import { auth, db } from '../firebase';
 import { doc, getDoc, collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { safeServerTimestamp } from '../utils/safeTimestamp';
 import { useToast } from '../components/ToastProvider';
-import { toDate, dueLabel } from '../utils/formatDate';
+import { toDate, dueLabel, formatDate } from '../utils/formatDate';
 import useChartTheme, { tooltipStyle } from '../hooks/useChartTheme';
 import Modal from '../components/ui/Modal';
 import { FormField, Input, TextArea, Select } from '../components/ui/FormField';
 import EmptyState from '../components/ui/EmptyState';
 import Spinner from '../components/ui/Spinner';
+import TargetedSetPanel from '../components/teacher/TargetedSetPanel';
+import InboxCard from '../components/teacher/InboxCard';
+import AtRiskCard from '../components/teacher/AtRiskCard';
+import SmartAssignmentWizard from '../components/teacher/SmartAssignmentWizard';
+import { fetchStudentAnalytics } from '../services/studentAnalyticsApi';
+import { regenerateClassCode } from '../services/classApi';
 import QuestionPool from './QuestionPool';
+import TeacherProfile from './TeacherProfile';
 import './TeacherDashboard.css';
 
 // Quiz.jsx'teki getSubjectMapping ile uyumlu ders adları
@@ -160,11 +167,19 @@ const CreateAnnouncementModal = ({ isOpen, onClose, user, classCode }) => {
 const StudentDetailModal = ({ student, isOpen, onClose, answers }) => {
   const [aiRecommendation, setAiRecommendation] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const [recentMistakes, setRecentMistakes] = useState(null); // null=yükleniyor
   const chart = useChartTheme();
 
   useEffect(() => {
     setAiRecommendation('');
     setAiLoading(false);
+    setRecentMistakes(null);
+    if (!student?.id) return;
+    let cancelled = false;
+    fetchStudentAnalytics(student.id)
+      .then((res) => { if (!cancelled) setRecentMistakes(res.recentMistakes || []); })
+      .catch(() => { if (!cancelled) setRecentMistakes([]); });
+    return () => { cancelled = true; };
   }, [student]);
 
   if (!isOpen || !student) return null;
@@ -194,6 +209,13 @@ const StudentDetailModal = ({ student, isOpen, onClose, answers }) => {
       weakestSubtopic = topic;
     }
   });
+
+  // En zayıf alt konular (hedefli set önerisi için) — başarı oranı düşük olanlar önce
+  const weakSubTopics = Object.entries(subTopicStats)
+    .map(([t, data]) => ({ t, rate: Math.round((data.correct / data.total) * 100) }))
+    .sort((a, b) => a.rate - b.rate)
+    .slice(0, 6)
+    .map((x) => x.t);
 
   // Calculate success trend (last 7 days)
   const dayNames = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
@@ -260,7 +282,7 @@ Yanıtını Türkçe, samimi ve profesyonel bir dille yaz. Maddeler net, uygulan
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="lg" title="Öğrenci Detay Analizi">
         <div className="flex items-center gap-4 mb-6">
-          <div className="w-16 h-16 rounded-full bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-xl font-bold text-indigo-300" aria-hidden="true">
+          <div className="w-16 h-16 rounded-full bg-lime-500/20 border border-lime-500/30 flex items-center justify-center text-xl font-bold text-lime-700" aria-hidden="true">
             {(student.name || student.email)?.[0]?.toUpperCase() || '?'}
           </div>
           <div>
@@ -285,27 +307,27 @@ Yanıtını Türkçe, samimi ve profesyonel bir dille yaz. Maddeler net, uygulan
           </div>
         </div>
 
-        {/* Groq Öğretmen Asistanı */}
-        <div className="mb-6 p-4 bg-indigo-500/10 border border-indigo-500/20 rounded-xl">
-          <h3 className="text-md font-semibold text-indigo-300 flex items-center gap-2 mb-2">
-            <Sparkles size={18} /> Groq Yapay Zekâ Öğretmen Asistanı
+        {/* Yapay Zekâ Öğretmen Asistanı — paylaşılan backend (Claude Sonnet 4.6) */}
+        <div className="mb-6 p-4 bg-lime-500/10 border border-lime-500/20 rounded-xl">
+          <h3 className="text-md font-semibold text-lime-700 flex items-center gap-2 mb-2">
+            <Sparkles size={18} /> Yapay Zekâ Öğretmen Asistanı
           </h3>
           <p className="text-xs text-slate-400 mb-4">
             Öğrencinin güçlü/zayıf yönlerini ve çözüm sürelerini analiz ederek kişiselleştirilmiş gelişim önerileri hazırlayın.
           </p>
           {aiLoading ? (
-            <div className="flex items-center gap-2 text-sm text-indigo-400">
+            <div className="flex items-center gap-2 text-sm text-lime-600">
               <Spinner size="sm" />
               Yapay zekâ verileri analiz ediyor, lütfen bekleyin...
             </div>
           ) : aiRecommendation ? (
-            <div className="text-sm text-slate-200 bg-[#0B0813]/60 p-3 rounded-lg border border-indigo-500/15 whitespace-pre-line animate-fade-in leading-relaxed">
+            <div className="ai-recommendation-box text-sm p-3 rounded-lg whitespace-pre-line animate-fade-in leading-relaxed">
               {aiRecommendation}
             </div>
           ) : (
             <button 
               onClick={handleGenerateAIRecommendation}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              className="bg-lime-600 hover:bg-lime-700 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
             >
               <Sparkles size={14} /> Gelişim Önerisi Üret
             </button>
@@ -359,16 +381,48 @@ Yanıtını Türkçe, samimi ve profesyonel bir dille yaz. Maddeler net, uygulan
             </div>
           </>
         )}
+
+        {/* Son Yanlışlar */}
+        <div className="mt-6">
+          <h3 className="text-md font-semibold text-slate-300 mb-3 flex items-center gap-2">
+            <XCircle size={18} className="text-red-400" /> Son Yanlışlar
+          </h3>
+          {recentMistakes === null ? (
+            <div className="text-sm text-slate-500">Yükleniyor…</div>
+          ) : recentMistakes.length === 0 ? (
+            <div className="text-sm text-slate-500 border border-dashed border-white/10 rounded-xl p-4 text-center">Kayıtlı yanlış yok.</div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {recentMistakes.map((m) => (
+                <div key={m.id} className="p-3 bg-white/5 border border-white/5 rounded-xl">
+                  <div className="flex items-center gap-2 text-[11px] mb-1 flex-wrap">
+                    <span className="px-2 py-0.5 bg-lime-500/15 text-lime-700 rounded">{m.subject}</span>
+                    {m.subTopic && <span className="text-slate-400">{m.subTopic}</span>}
+                    <span className="text-slate-500 ml-auto">{m.tsMs ? formatDate(new Date(m.tsMs)) : ''}</span>
+                  </div>
+                  <div className="text-xs text-slate-200 line-clamp-2">{m.question}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Hedefli set gönderme + geçmiş */}
+        <TargetedSetPanel student={student} weakSubTopics={weakSubTopics} />
     </Modal>
   );
 };
 
 
 // --- ANALYTICS TAB ---
-const AnalyticsTab = ({ stats, weakTopics, chartData, masteryChartData, weeklyTrendData }) => {
+const AnalyticsTab = ({ stats, weakTopics, chartData, masteryChartData, weeklyTrendData, students, openStudentDetail }) => {
   const chart = useChartTheme();
   return (
   <>
+    {/* Aksiyon Merkezi + Dikkat gereken öğrenciler */}
+    <InboxCard />
+    <AtRiskCard students={students} openStudentDetail={openStudentDetail} />
+
     <div className="stats-grid">
       <div className="ds-card flex items-center gap-4 !p-5">
         <div className="stat-icon bg-success-light"><Users size={24} className="text-success" /></div>
@@ -389,7 +443,7 @@ const AnalyticsTab = ({ stats, weakTopics, chartData, masteryChartData, weeklyTr
       {/* Ders Bazlı Mastery Dağılımı */}
       <div className="ds-card">
         <h2 className="section-title flex items-center gap-2 mb-6">
-          <BarChart2 size={20} className="text-indigo-400" /> Ders Bazlı 'Mastery' Dağılımı (Sınıf Ortalaması)
+          <BarChart2 size={20} className="text-lime-600" /> Ders Bazlı 'Mastery' Dağılımı (Sınıf Ortalaması)
         </h2>
         {masteryChartData.length > 0 ? (
           <div className="chart-wrapper" style={{ height: 260 }}>
@@ -563,19 +617,19 @@ const StudentsTab = ({ students, openStudentDetail, userAnswers, handleApproveSt
       <div className="ds-card ds-card--compact flex flex-col md:flex-row justify-between items-center gap-4">
         <div className="relative flex-1 w-full">
           <label htmlFor="student-search" className="sr-only">Öğrenci ara</label>
-          <Search className="absolute left-3 top-3.5 text-slate-400" size={18} aria-hidden="true" />
+          <Search className="absolute left-3 top-3 text-ink-soft" size={18} aria-hidden="true" />
           <input
             id="student-search"
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="Öğrenci adı veya e-posta adresi ile ara..."
-            className="w-full pl-10 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:border-indigo-500 text-sm"
+            className="w-full pl-10 pr-4 py-2.5 bg-card border border-hairline rounded-lg text-ink focus:outline-none focus:border-leaf text-sm"
           />
         </div>
         <div className="flex items-center gap-3 w-full md:w-auto justify-end">
           <label htmlFor="grade-filter" className="sr-only">Sınıfa göre filtrele</label>
-          <select id="grade-filter" value={filterGrade} onChange={e=>setFilterGrade(e.target.value)} className="bg-white/5 border border-white/10 rounded-xl p-3 text-sm outline-none text-white focus:border-indigo-500 w-full md:w-auto">
+          <select id="grade-filter" value={filterGrade} onChange={e=>setFilterGrade(e.target.value)} className="bg-card border border-hairline rounded-lg p-2.5 text-sm outline-none text-ink focus:border-leaf w-full md:w-auto">
             <option value="all">Tüm Sınıflar</option>
             <option value="9">9. Sınıf</option>
             <option value="10">10. Sınıf</option>
@@ -630,64 +684,62 @@ const StudentsTab = ({ students, openStudentDetail, userAnswers, handleApproveSt
       {/* Aktif Sınıf Öğrencileri İzleme Kartları */}
       <div className="ds-card">
         <h2 className="section-title mb-6 flex items-center gap-2">
-          <Users size={20} className="text-indigo-400" /> Sınıftaki Öğrenciler & Detaylı İzleme Kartları
+          <Users size={20} className="text-lime-600" /> Sınıftaki Öğrenciler & Detaylı İzleme Kartları
         </h2>
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredApproved.map(student => {
             const stats = renderStudentStats(student.id);
             return (
-              <div key={student.id} className="p-5 bg-white/5 border border-white/5 rounded-2xl flex flex-col justify-between hover:border-indigo-500/20 transition-all duration-300 relative group overflow-hidden">
-                <div className="absolute top-0 right-0 h-1 w-0 bg-indigo-500 group-hover:w-full transition-all duration-300" />
-                
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold">
+              <div key={student.id} className="p-5 bg-card border border-hairline rounded-xl flex flex-col gap-3 hover:border-leaf/40 hover:shadow-md transition-all duration-300 group">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 shrink-0 rounded-xl bg-leaf/10 border border-leaf/20 text-leaf-deep flex items-center justify-center font-bold">
                       {(student.name || student.email)?.[0]?.toUpperCase()}
                     </div>
-                    <div>
-                      <h3 className="font-bold text-white text-base">{student.name || student.email}</h3>
-                      <p className="text-xs text-slate-400">{student.grade}. Sınıf</p>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-ink text-base truncate">{student.name || student.email}</h3>
+                      <p className="text-xs text-ink-soft">{student.grade}. Sınıf</p>
                     </div>
                   </div>
-                  <button
-                    onClick={() => openStudentDetail(student)}
-                    className="bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
-                    aria-label={`${student.name || student.email} için detaylı analizi aç`}
-                  >
-                    Detaylı Analiz
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => openStudentDetail(student)}
+                      className="bg-leaf/10 hover:bg-leaf/20 text-leaf-deep px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
+                      aria-label={`${student.name || student.email} için detaylı analizi aç`}
+                    >
+                      Detaylı Analiz
+                    </button>
+                    <button
+                      onClick={() => handleRemoveStudent(student.id)}
+                      className="p-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 rounded-lg transition-colors"
+                      aria-label={`${student.name || student.email} öğrencisini sınıftan çıkar`}
+                      title="Sınıftan Çıkar"
+                    >
+                      <UserMinus size={14} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Entegrasyon Analitik Verileri */}
-                <div className="grid grid-cols-3 gap-2 py-3 border-y border-white/5 my-3">
+                <div className="grid grid-cols-3 gap-2 py-3 border-y border-hairline">
                   <div className="text-center">
-                    <span className="block text-xs text-slate-400">Doğruluk</span>
-                    <span className="text-sm font-bold text-emerald-400">%{stats.accuracy}</span>
+                    <span className="block text-xs text-ink-soft mb-0.5">Doğruluk</span>
+                    <span className="text-sm font-bold text-emerald-500">%{stats.accuracy}</span>
                   </div>
-                  <div className="text-center border-x border-white/5">
-                    <span className="block text-xs text-slate-400">Çözme Süresi</span>
-                    <span className="text-sm font-bold text-cyan-400">{stats.speed} sn</span>
+                  <div className="text-center border-x border-hairline">
+                    <span className="block text-xs text-ink-soft mb-0.5">Çözme Süresi</span>
+                    <span className="text-sm font-bold text-cyan-600">{stats.speed} sn</span>
                   </div>
                   <div className="text-center">
-                    <span className="block text-xs text-slate-400">Çözülen Soru</span>
-                    <span className="text-sm font-bold text-indigo-400">{stats.total}</span>
+                    <span className="block text-xs text-ink-soft mb-0.5">Çözülen Soru</span>
+                    <span className="text-sm font-bold text-leaf-deep">{stats.total}</span>
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center mt-2">
-                  <div className="text-xs text-slate-400 max-w-[70%]">
-                    <span className="font-semibold text-slate-300 block mb-0.5">En Zayıf Alt Konu:</span>
-                    <span className="text-red-400 truncate block font-medium" title={stats.weakestSubtopic}>{stats.weakestSubtopic}</span>
-                  </div>
-                  <button
-                    onClick={() => handleRemoveStudent(student.id)}
-                    className="p-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg transition-colors self-end"
-                    aria-label={`${student.name || student.email} öğrencisini sınıftan çıkar`}
-                    title="Sınıftan Çıkar"
-                  >
-                    <UserMinus size={14} aria-hidden="true" />
-                  </button>
+                <div className="text-xs leading-relaxed">
+                  <span className="font-semibold text-ink-soft">En Zayıf Alt Konu: </span>
+                  <span className="text-red-500 font-medium" title={stats.weakestSubtopic}>{stats.weakestSubtopic}</span>
                 </div>
               </div>
             );
@@ -745,12 +797,28 @@ const TestsTab = ({ assignments, submissions, students }) => {
 
   const sorted = [...assignments].sort((a, b) => (toDate(b.createdAt) || 0) - (toDate(a.createdAt) || 0));
 
+  // İki gönderim şeması: küratörlü/CF (maxScore sayısal var; score/autoScore = HAM doğru sayısı)
+  // vs basit/client (maxScore yok; score zaten 0-100 yüzde). Yüzdeyi şemaya göre hesapla.
+  const subPercent = (s) => {
+    const raw = s.score ?? s.autoScore ?? 0;
+    const max = Number(s.maxScore);
+    if (Number.isFinite(max) && max > 0) return Math.round((raw / max) * 100);
+    return Math.round(raw);
+  };
+  // Çip etiketi: küratörlüde "{ham}/{maxScore} (%yüzde)", basitte "%{score}".
+  const subScoreLabel = (s) => {
+    const raw = s.score ?? s.autoScore ?? 0;
+    const max = Number(s.maxScore);
+    if (Number.isFinite(max) && max > 0) return `${raw}/${max} (%${Math.round((raw / max) * 100)})`;
+    return `%${Math.round(raw)}`;
+  };
+
   return (
     <div className="flex flex-col gap-4">
       {sorted.map(a => {
         const subs = submissions.filter(s => s.assignmentId === a.id);
         const completed = subs.length;
-        const avgScore = completed > 0 ? Math.round(subs.reduce((sum, s) => sum + (s.score || 0), 0) / completed) : 0;
+        const avgScore = completed > 0 ? Math.round(subs.reduce((sum, s) => sum + subPercent(s), 0) / completed) : 0;
         const pct = approvedCount > 0 ? Math.round((completed / approvedCount) * 100) : 0;
         const due = dueLabel(a.dueDate);
         return (
@@ -778,7 +846,7 @@ const TestsTab = ({ assignments, submissions, students }) => {
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div className="p-3 bg-white/5 rounded-xl text-center border border-white/5">
-                <div className="text-xl font-bold text-indigo-400">{completed}/{approvedCount}</div>
+                <div className="text-xl font-bold text-lime-600">{completed}/{approvedCount}</div>
                 <div className="text-xs text-slate-400">Tamamlayan</div>
               </div>
               <div className="p-3 bg-white/5 rounded-xl text-center border border-white/5">
@@ -791,7 +859,7 @@ const TestsTab = ({ assignments, submissions, students }) => {
               </div>
             </div>
             <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden mt-4">
-              <div className="h-2 bg-indigo-500 rounded-full transition-all" style={{ width: `${pct}%` }} />
+              <div className="h-2 bg-lime-500 rounded-full transition-all" style={{ width: `${pct}%` }} />
             </div>
             {completed > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
@@ -799,7 +867,7 @@ const TestsTab = ({ assignments, submissions, students }) => {
                   const stu = students.find(st => st.id === s.studentId);
                   return (
                     <span key={s.id} className="text-xs px-2.5 py-1 bg-white/5 border border-white/10 rounded-lg text-slate-300">
-                      {stu?.name || stu?.email || 'Öğrenci'} · <span className="text-emerald-400 font-semibold">%{s.score ?? 0}</span>
+                      {stu?.name || stu?.email || 'Öğrenci'} · <span className="text-emerald-400 font-semibold">{subScoreLabel(s)}</span>
                     </span>
                   );
                 })}
@@ -817,13 +885,15 @@ const TestsTab = ({ assignments, submissions, students }) => {
 export default function TeacherDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { success } = useToast();
+  const { success, error } = useToast();
 
   const [classCode, setClassCode] = useState('Yükleniyor...');
   const [copied, setCopied] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const [students, setStudents] = useState([]);
   const [userAnswers, setUserAnswers] = useState([]);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
+  const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isAnnounceModalOpen, setIsAnnounceModalOpen] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [assignments, setAssignments] = useState([]);
@@ -900,6 +970,23 @@ export default function TeacherDashboard() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleRegenerateClassCode = async () => {
+    const user = auth.currentUser;
+    if (!user || regenerating) return;
+    if (!window.confirm('Sınıf kodunu yenilemek istediğine emin misin? Eski kod çalışmayı durduracak, mevcut öğrenciler etkilenmez.')) return;
+    setRegenerating(true);
+    try {
+      const code = await regenerateClassCode(user.uid);
+      setClassCode(code);
+      success('Kod Yenilendi', `Yeni sınıf kodu: ${code}`);
+    } catch (e) {
+      console.error('Kod yenilenemedi:', e);
+      error('Hata', e.message || 'Kod yenilenemedi.');
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
   const handleApproveStudent = async (studentId) => {
     try {
       const user = auth.currentUser;
@@ -932,6 +1019,17 @@ export default function TeacherDashboard() {
   const totalQuestions = relevantAnswers.length;
   const correctAnswers = relevantAnswers.filter(a => a.isCorrect).length;
   const successRate = totalQuestions > 0 ? Math.round((correctAnswers / totalQuestions) * 100) : 0;
+
+  // Son 7 günde aktif (en az 1 çözüm yapan) benzersiz öğrenci sayısı (profil özeti)
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const activeLast7 = new Set(
+    relevantAnswers
+      .filter(a => {
+        const ts = a.timestamp?.toDate ? a.timestamp.toDate().getTime() : (a.timestamp ? new Date(a.timestamp).getTime() : 0);
+        return ts >= sevenDaysAgo;
+      })
+      .map(a => a.user_id)
+  ).size;
 
   // Ders Bazlı Mastery Dağılımı (Sınıf Ortalaması)
   const classMastery = {};
@@ -1003,6 +1101,7 @@ export default function TeacherDashboard() {
   if(currentPath.includes("students")) activeTabName = "Öğrenci İzleme & Yönetim";
   if(currentPath.includes("tests")) activeTabName = "Atanan Ödevler & Testler";
   if(currentPath.includes("questions")) activeTabName = "Soru Havuzu";
+  if(currentPath.includes("profile")) activeTabName = "Öğretmen Profili";
 
   return (
     <div className="dashboard animate-fade-in relative pb-20">
@@ -1013,23 +1112,30 @@ export default function TeacherDashboard() {
         </div>
         
         <div className="flex flex-wrap items-center gap-3">
-          <button onClick={()=>setIsTestModalOpen(true)} className="ds-btn-primary text-sm">
-            <Plus size={18} /> Yeni Test/Ödev
+          <button onClick={()=>setIsWizardOpen(true)} className="ds-btn-primary text-sm">
+            <Sparkles size={18} /> Akıllı Ödev
           </button>
 
-          <button onClick={()=>setIsAnnounceModalOpen(true)} className="text-sm flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 font-semibold transition-colors">
+          <button onClick={()=>setIsTestModalOpen(true)} className="text-sm flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 font-semibold transition-colors">
+            <Plus size={18} /> Basit Ödev
+          </button>
+
+          <button onClick={()=>setIsAnnounceModalOpen(true)} className="text-sm flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-lime-500/40 bg-lime-500/10 hover:bg-lime-500/20 text-lime-700 font-semibold transition-colors">
             <Megaphone size={18} /> Duyuru Yayınla
           </button>
 
-          <div className="ds-card !p-2 !px-4 flex items-center gap-3 !bg-indigo-500/5 !border-indigo-500/20">
-            <div className="flex items-center gap-1.5 text-secondary">
-              <Key size={16} style={{ color: 'var(--accent-primary)' }} />
-              <span className="text-sm font-medium">Sınıf Kodu:</span>
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-card border border-hairline">
+            <div className="flex items-center gap-1.5 text-ink-soft">
+              <Key size={16} style={{ color: 'var(--accent-primary)' }} aria-hidden="true" />
+              <span className="text-sm font-medium">Sınıf Kodu</span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-base font-bold tracking-widest text-[#F8FAFC]">{classCode}</span>
-              <button onClick={handleCopy} className="p-1 hover:bg-white/10 rounded-md transition-colors" style={{ color: 'var(--text-secondary)' }} aria-label={copied ? 'Sınıf kodu kopyalandı' : 'Sınıf kodunu kopyala'} title="Kodu Kopyala">
+            <span className="px-3 py-1 rounded-lg bg-leaf/10 border border-leaf/30 text-leaf-deep font-extrabold text-lg tracking-[0.25em] font-mono select-all">{classCode}</span>
+            <div className="flex items-center gap-1">
+              <button onClick={handleCopy} className="p-1.5 hover:bg-leaf/10 rounded-md transition-colors" style={{ color: 'var(--text-secondary)' }} aria-label={copied ? 'Sınıf kodu kopyalandı' : 'Sınıf kodunu kopyala'} title="Kodu Kopyala">
                 {copied ? <Check size={16} style={{ color: 'var(--success)' }} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+              </button>
+              <button onClick={handleRegenerateClassCode} disabled={regenerating} className="p-1.5 hover:bg-leaf/10 rounded-md transition-colors disabled:opacity-50" style={{ color: 'var(--text-secondary)' }} aria-label="Sınıf kodunu yenile" title="Kodu Yenile">
+                <RefreshCw size={15} className={regenerating ? 'animate-spin' : ''} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -1037,13 +1143,15 @@ export default function TeacherDashboard() {
       </div>
 
       <Routes>
-        <Route index element={<AnalyticsTab stats={{totalStudents, totalQuestions, successRate}} weakTopics={weakTopics} chartData={chartData} masteryChartData={masteryChartData} weeklyTrendData={weeklyTrendData} />} />
+        <Route index element={<AnalyticsTab stats={{totalStudents, totalQuestions, successRate}} weakTopics={weakTopics} chartData={chartData} masteryChartData={masteryChartData} weeklyTrendData={weeklyTrendData} students={students} openStudentDetail={(s)=>setSelectedStudent(s)} />} />
         <Route path="students" element={<StudentsTab students={students} openStudentDetail={(s)=>setSelectedStudent(s)} userAnswers={userAnswers} handleApproveStudent={handleApproveStudent} handleRemoveStudent={handleRemoveStudent} />} />
         <Route path="tests" element={<TestsTab assignments={assignments} submissions={submissions} students={students} />} />
         <Route path="questions" element={<QuestionPool />} />
+        <Route path="profile" element={<TeacherProfile summary={{ totalStudents, successRate, activeLast7 }} classCode={classCode} />} />
       </Routes>
 
       <CreateTestModal isOpen={isTestModalOpen} onClose={()=>setIsTestModalOpen(false)} user={auth.currentUser} />
+      <SmartAssignmentWizard isOpen={isWizardOpen} onClose={()=>setIsWizardOpen(false)} />
       <CreateAnnouncementModal isOpen={isAnnounceModalOpen} onClose={()=>setIsAnnounceModalOpen(false)} user={auth.currentUser} classCode={classCode} />
       <StudentDetailModal isOpen={!!selectedStudent} student={selectedStudent} onClose={()=>setSelectedStudent(null)} answers={userAnswers} />
     </div>

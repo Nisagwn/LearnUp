@@ -32,7 +32,7 @@ function useCountUp(target, run, duration = 900) {
  * @param {object} summary - { answered, correct, xp, streakCount, streakMilestone,
  *                             questsCompleted:[string], newBadges:[string] }
  */
-export default function SessionSummary({ isOpen, onClose, summary }) {
+export default function SessionSummary({ isOpen, onClose, summary, onNewRound }) {
   const s = summary || {};
   const xp = useCountUp(s.xp || 0, isOpen);
 
@@ -43,10 +43,10 @@ export default function SessionSummary({ isOpen, onClose, summary }) {
   const badges = (s.newBadges || []).map(getBadgeById).filter(Boolean);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="sm" title="Tur Tamamlandı 🎉">
+    <Modal isOpen={isOpen} onClose={onClose} size="sm" title="Tur Tamamlandı 🎉" closeOnOverlay={false}>
       <div className="flex flex-col gap-4">
         {s.streakMilestone && (
-          <div className="rounded-xl p-3 text-center font-bold text-white"
+          <div className="keep-white rounded-xl p-3 text-center font-bold text-white"
             style={{ background: 'linear-gradient(135deg,#F59E0B,#EF4444)' }}>
             🔥 {s.streakMilestone} günlük seri kilometre taşı!
           </div>
@@ -55,7 +55,7 @@ export default function SessionSummary({ isOpen, onClose, summary }) {
         {/* XP kazanımı */}
         <div className="ds-card ds-card--snug text-center">
           <div className="flex items-center justify-center gap-2 text-slate-400 text-sm mb-1">
-            <Sparkles size={16} aria-hidden="true" /> Kazanılan XP
+            <Sparkles size={16} aria-hidden="true" /> Kazanılan Puan
           </div>
           <div className="text-4xl font-extrabold"
             style={{ fontFamily: "'Outfit',sans-serif", color: 'var(--accent-secondary)' }}>
@@ -114,7 +114,12 @@ export default function SessionSummary({ isOpen, onClose, summary }) {
           </div>
         )}
 
-        <button type="button" onClick={onClose} className="ds-btn-primary w-full">
+        {onNewRound && (
+          <button type="button" onClick={onNewRound} className="ds-btn-primary w-full">
+            ✨ Yeni Tur
+          </button>
+        )}
+        <button type="button" onClick={onClose} className={onNewRound ? 'ds-btn-ghost w-full' : 'ds-btn-primary w-full'}>
           Devam Et
         </button>
       </div>

@@ -1,13 +1,20 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bot, Send, User, Sparkles, Brain, Zap, Clock,
-  AlertCircle, RefreshCw, PanelLeftClose, PanelLeftOpen
+  AlertCircle, RefreshCw, PanelLeftClose, PanelLeftOpen, MessageSquare,
 } from 'lucide-react';
 import { createChatSession, sendMessage } from '../utils/aiService';
+import { startAiQuiz } from '../services/aiService';
+import InlineActionMessage from '../components/InlineActionMessage';
+import ChatHistorySheet from '../components/chat/ChatHistorySheet';
 import { auth, db } from '../firebase';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, getDocs, doc, getDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import './Chatbot.css';
+
+const GREETING_TEXT = 'Merhaba! Ben LearnUp Yapay Zekâ — sana özel kişisel öğrenme asistanın. 🤖✨\n\nHerhangi bir ders konusunda takıldığın yeri sor, birlikte çözelim! Sol taraftaki konulardan birini seçebilir ya da doğrudan yazabilirsin.';
+const freshGreeting = () => ({ id: Date.now(), sender: 'bot', text: GREETING_TEXT, time: new Date() });
 
 const SUGGESTED_TOPICS = [
   { icon: '🧮', label: 'Türev Hesaplama', subject: 'Matematik' },
@@ -43,18 +50,16 @@ const getTimestampMs = (value) => {
 };
 
 export default function Chatbot() {
-  const [messages, setMessages] = useState([
-    {
-      id: 1,
-      sender: 'bot',
-      text: 'Merhaba! Ben LearnUp AI — sana özel kişisel öğrenme asistanın. 🤖✨\n\nHerhangi bir ders konusunda takıldığın yeri sor, birlikte çözelim! Sol taraftaki konulardan birini seçebilir ya da doğrudan yazabilirsin.',
-      time: new Date(),
-    },
-  ]);
+  const navigate = useNavigate();
+  const [messages, setMessages] = useState([{ id: 1, sender: 'bot', text: GREETING_TEXT, time: new Date() }]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [currentChatId, setCurrentChatId] = useState(null);
+  const [uid, setUid] = useState(null);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [error, setError] = useState(null);
   const [msgCount, setMsgCount] = useState(1);
+  const [quizStarting, setQuizStarting] = useState(false);
   // Sol panel daraltma durumu; son secim localStorage'da hatirlanir,
   // ilk acilista genis ekranda acik, dar ekranda kapali baslar.
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -71,6 +76,7 @@ export default function Chatbot() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        setUid(user.uid);
         try {
           const chatsRef = collection(db, `users/${user.uid}/chats`);
           const snap = await getDocs(chatsRef);
@@ -91,15 +97,19 @@ export default function Chatbot() {
                 content: msg.text
               }));
               chatSessionRef.current = createChatSession(history, user.uid, latestChatDoc.id);
+              setCurrentChatId(latestChatDoc.id);
               return;
             }
           }
           chatSessionRef.current = createChatSession([], user.uid);
+          setCurrentChatId(null);
         } catch (err) {
           console.error('Sohbet geçmişi yüklenirken hata:', err);
           chatSessionRef.current = createChatSession([], user.uid);
+          setCurrentChatId(null);
         }
       } else {
+        setUid(null);
         chatSessionRef.current = createChatSession();
       }
     });
@@ -144,7 +154,7 @@ export default function Chatbot() {
       setMessages(prev => [...prev, { id: Date.now() + 1, sender: 'bot', text: reply, time: new Date() }]);
       setMsgCount(c => c + 1);
     } catch (err) {
-      console.error('Gemini hata:', err);
+      console.error('Yapay zekâ (Claude) hata:', err);
       setError('Şu an API limitleri dolu, 10 saniye sonra tekrar deneyin.');
       setMessages(prev => [...prev, {
         id: Date.now() + 1, sender: 'bot',
@@ -159,12 +169,58 @@ export default function Chatbot() {
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
   };
+  // Mesaj-içi aksiyonlar: quiz pill → AI ile N soru üret → efemeral tur (source 'duel');
+  // konu pill → mevcut sendMessage akışıyla özet iste.
+  const handleInlineQuiz = async (topic, count) => {
+    if (quizStarting) return;
+    setQuizStarting(true);
+    setError(null);
+    // Üretim + kalite kontrolü 30 sn'ye kadar sürebilir — net bekleme geri bildirimi
+    setMessages((prev) => [...prev, { id: Date.now(), sender: 'bot', text: '⏳ Sorular hazırlanıyor ve kalite kontrolünden geçiriliyor… (30 saniyeye kadar sürebilir)', time: new Date() }]);
+    try {
+      await startAiQuiz({ topic, subject: topic, count: count || 5, difficulty: 'medium', source: 'duel' }, navigate);
+    } catch (e) {
+      setError(`Soru üretilemedi: ${e.message}`);
+    } finally {
+      setQuizStarting(false);
+    }
+  };
+  const handleInlineTopic = (title) => handleSend(`Bana ${title} konusunu özetle ve anahtar noktalarını ver.`);
   const handleTopicClick = (topic) => handleSend(`${topic.icon} ${topic.label} konusunu bana açıkla.`);
   const handleChipClick = (chip) => {
     const chipText = chip.split(' ').slice(1).join(' ');
     handleSend(input.trim() ? `${chipText}: ${input.trim()}` : `${chipText} hakkında yardım et.`);
   };
   const handleRetry = () => { chatSessionRef.current = createChatSession(); setError(null); };
+
+  // Geçmişten bir sohbeti yükle (mesajlar + oturum geçmişi).
+  const handleSelectChat = async (chatId) => {
+    const u = auth.currentUser?.uid;
+    if (!u) return;
+    try {
+      const s = await getDoc(doc(db, `users/${u}/chats`, chatId));
+      const data = s.exists() ? s.data() : {};
+      const loaded = (data.messages || []).map((m) => ({ ...m, time: m.time ? new Date(m.time) : new Date() }));
+      setMessages(loaded.length ? loaded : [freshGreeting()]);
+      setMsgCount(loaded.length || 1);
+      const history = loaded.map((m) => ({ role: m.sender === 'user' ? 'user' : 'assistant', content: m.text }));
+      chatSessionRef.current = createChatSession(history, u, chatId);
+      setCurrentChatId(chatId);
+      setError(null);
+    } catch (e) {
+      console.warn('Sohbet yüklenemedi:', e);
+    }
+  };
+
+  // Yeni boş sohbet başlat (selamlama + yeni oturum).
+  const handleNewChat = () => {
+    const u = auth.currentUser?.uid;
+    chatSessionRef.current = createChatSession([], u || null);
+    setMessages([freshGreeting()]);
+    setMsgCount(1);
+    setCurrentChatId(null);
+    setError(null);
+  };
 
   return (
     <div className="chatbot-page">
@@ -221,10 +277,10 @@ export default function Chatbot() {
             <div className="chat-header-bot">
               <div className="chat-bot-avatar-lg"><Bot size={24} color="white" /></div>
               <div>
-                <div className="chat-bot-name-lg">LearnUp AI Asistan</div>
+                <div className="chat-bot-name-lg">LearnUp Yapay Zekâ Asistanı</div>
                 <div className="chat-bot-desc">
                   <span className="status-dot" style={{ background: error ? 'var(--danger)' : 'var(--success)' }} aria-hidden="true"></span>
-                  {error ? 'Bağlantı hatası' : 'Llama 3 8B · Çevrimiçi'}
+                  {error ? 'Bağlantı hatası' : 'Claude (Sonnet 4.6) · Çevrimiçi'}
                 </div>
               </div>
             </div>
@@ -235,6 +291,9 @@ export default function Chatbot() {
                 <RefreshCw size={13} /> Yeniden Bağlan
               </button>
             )}
+            <button className="chat-header-badge" onClick={() => setHistoryOpen(true)} title="Sohbetlerim">
+              <MessageSquare size={13} /> Sohbetlerim
+            </button>
             <div className="chat-header-badge mode-badge"><Zap size={13} /> Akıllı Öğrenme Modu</div>
           </div>
         </div>
@@ -260,7 +319,16 @@ export default function Chatbot() {
               </div>
               <div className="chat-msg-content">
                 <div className="chat-msg-bubble" style={{ whiteSpace: 'pre-line', ...(msg.isError ? { borderColor: 'rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.07)' } : {}) }}>
-                  {msg.text}
+                  {msg.sender === 'bot' && !msg.isError ? (
+                    <InlineActionMessage
+                      text={msg.text}
+                      onQuiz={handleInlineQuiz}
+                      onTopic={handleInlineTopic}
+                      disabled={isTyping || quizStarting}
+                    />
+                  ) : (
+                    msg.text
+                  )}
                 </div>
                 <div className="chat-msg-time">
                   <Clock size={10} style={{ display: 'inline', marginRight: 3 }} />
@@ -292,10 +360,20 @@ export default function Chatbot() {
               <Send size={18} aria-hidden="true" />
             </button>
           </div>
-          <div className="chat-input-hint">✨ Llama 3 8B ile çalışıyor · LearnUp AI yalnızca eğitim amaçlıdır</div>
+          <div className="chat-input-hint">✨ Yapay zekâ ile çalışıyor · LearnUp Yapay Zekâ yalnızca eğitim amaçlıdır</div>
         </div>
       </div>
      </div>
+
+      {historyOpen && (
+        <ChatHistorySheet
+          onClose={() => setHistoryOpen(false)}
+          uid={uid}
+          currentChatId={currentChatId}
+          onSelectChat={handleSelectChat}
+          onNewChat={handleNewChat}
+        />
+      )}
     </div>
   );
 }

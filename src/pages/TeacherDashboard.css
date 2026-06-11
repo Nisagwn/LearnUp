@@ -1,210 +1,123 @@
-/* ─── Teacher Dashboard Quantum Neon Styles ───────────────────────── */
+/* ─── Teacher Dashboard — Soft Light Theme ──────────────────── */
 
-:root {
-  --neon-purple: #8B5CF6;
-  --neon-cyan: #06B6D4;
-  --neon-pink: #EC4899;
-}
-
-/* Base Dashboard Animation and Structure */
 .dashboard {
-  animation: fadeIn 0.45s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-  padding: 2rem 1.5rem;
-  max-width: 1400px;
-  margin: 0 auto;
+  animation: fadeIn 0.4s var(--ease-out) forwards;
+  padding: 0.25rem 0 1rem;
 }
 
-/* Page Header & Title Glow */
 .page-title {
-  font-size: 1.85rem;
+  font-size: 1.75rem;
   font-weight: 800;
   letter-spacing: -0.025em;
-  background: linear-gradient(135deg, #FFFFFF 0%, #C084FC 50%, #6366F1 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  color: var(--text-primary);
 }
 
 .page-subtitle {
-  color: #94A3B8;
+  color: var(--text-secondary);
   font-size: 0.9rem;
   margin-top: 6px;
 }
 
-/* Premium Card Styles (Glassmorphism) */
-.ds-card {
-  background: rgba(20, 16, 36, 0.45) !important;
-  backdrop-filter: blur(20px) !important;
-  -webkit-backdrop-filter: blur(20px) !important;
-  border: 1px solid rgba(139, 92, 246, 0.15) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3) !important;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
-}
-
-.ds-card:hover {
-  border-color: rgba(139, 92, 246, 0.3) !important;
-  box-shadow: 0 15px 45px rgba(139, 92, 246, 0.08) !important;
-}
-
-/* Stats Cards Grid Layout */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(1, 1fr);
-  gap: 1.25rem;
-  margin-bottom: 2rem;
+  gap: 1rem;
+  margin-bottom: 1.75rem;
 }
 
 @media (min-width: 768px) {
-  .stats-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
+  .stats-grid { grid-template-columns: repeat(3, 1fr); }
 }
 
-/* Stat Icon Backgrounds with Neon Shadows */
 .stat-icon {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.3s ease;
+  transition: transform 0.22s var(--ease-out);
 }
 
-.ds-card:hover .stat-icon {
-  transform: scale(1.1);
-}
+.ds-card:hover .stat-icon { transform: scale(1.06); }
 
 .bg-success-light {
   background: rgba(16, 185, 129, 0.12) !important;
   border: 1px solid rgba(16, 185, 129, 0.2);
-  box-shadow: 0 0 15px rgba(16, 185, 129, 0.05);
+  color: var(--success-text);
 }
 
 .bg-warning-light {
-  background: rgba(245, 158, 11, 0.12) !important;
-  border: 1px solid rgba(245, 158, 11, 0.2);
-  box-shadow: 0 0 15px rgba(245, 158, 11, 0.05);
+  background: rgba(245, 158, 11, 0.14) !important;
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  color: var(--warning-text);
 }
 
 .bg-accent-light {
-  background: rgba(139, 92, 246, 0.12) !important;
-  border: 1px solid rgba(139, 92, 246, 0.2);
-  box-shadow: 0 0 15px rgba(139, 92, 246, 0.05);
+  background: var(--accent-primary-soft) !important;
+  border: 1px solid var(--border-color);
+  color: var(--accent-primary);
 }
 
 .stat-value {
-  font-size: 1.85rem;
+  font-size: 1.8rem;
   font-weight: 800;
-  color: #FFFFFF;
-  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  font-family: 'Outfit', sans-serif;
 }
 
 .stat-label {
-  color: #94A3B8;
+  color: var(--text-secondary);
   font-weight: 500;
   font-size: 0.85rem;
   margin-top: 2px;
 }
 
-/* Chart Container & Styling */
 .chart-wrapper {
   margin-top: 1rem;
   border-radius: 14px;
   padding: 0.5rem;
-  background: rgba(10, 8, 20, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.03);
+  background: var(--bg-soft);
+  border: 1px solid var(--border-soft);
 }
 
-/* Interactive Buttons */
-.ds-btn-primary {
-  background: linear-gradient(135deg, #6366F1 0%, #8B5CF6 100%) !important;
-  border: none !important;
-  border-radius: 14px !important;
-  padding: 0.75rem 1.5rem !important;
-  font-weight: 600 !important;
-  color: #FFFFFF !important;
-  box-shadow: 0 4px 20px rgba(99, 102, 241, 0.25) !important;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-}
-
-.ds-btn-primary:hover {
-  transform: translateY(-2px) !important;
-  box-shadow: 0 8px 25px rgba(99, 102, 241, 0.35) !important;
-  filter: brightness(1.1);
-}
-
-.ds-btn-primary:active {
-  transform: translateY(0) !important;
-}
-
-/* Class Code Widget styling */
 .class-code-widget {
-  transition: all 0.3s ease;
+  transition: var(--transition);
 }
 
 .class-code-widget:hover {
-  border-color: rgba(99, 102, 241, 0.4) !important;
-  background: rgba(99, 102, 241, 0.08) !important;
+  border-color: var(--border-strong) !important;
+  background: var(--accent-primary-soft) !important;
 }
 
-/* Custom Scrollbars inside Dashboard panels */
-.overflow-y-auto::-webkit-scrollbar {
-  width: 5px;
-}
+.overflow-y-auto::-webkit-scrollbar { width: 5px; }
+.overflow-y-auto::-webkit-scrollbar-track { background: transparent; }
+.overflow-y-auto::-webkit-scrollbar-thumb { background: rgba(77, 124, 15, 0.2); border-radius: 10px; }
+.overflow-y-auto::-webkit-scrollbar-thumb:hover { background: rgba(77, 124, 15, 0.4); }
 
-.overflow-y-auto::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.overflow-y-auto::-webkit-scrollbar-thumb {
-  background: rgba(139, 92, 246, 0.2);
-  border-radius: 10px;
-}
-
-.overflow-y-auto::-webkit-scrollbar-thumb:hover {
-  background: rgba(139, 92, 246, 0.45);
-}
-
-/* Modern Select & Input Boxes */
-select, input {
-  transition: all 0.2s ease;
-}
+select, input { transition: var(--transition); }
 
 select:focus, input:focus {
-  border-color: rgba(139, 92, 246, 0.4) !important;
-  box-shadow: 0 0 15px rgba(139, 92, 246, 0.1) !important;
+  border-color: var(--accent-primary) !important;
+  box-shadow: var(--shadow-focus) !important;
 }
 
-/* Student Cards Hover Glow */
-.group:hover .group-hover\:w-full {
-  box-shadow: 0 0 20px rgba(139, 92, 246, 0.4);
-}
-
-/* Animations */
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(15px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.4s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
+.animate-fade-in { animation: fadeIn 0.4s var(--ease-out) forwards; }
 
-/* Modal Enhancements */
-.fixed.inset-0 {
-  backdrop-filter: blur(12px) !important;
+/* AI recommendation box (used in TeacherDashboard) */
+.ai-recommendation-box {
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
 }
-
-.ds-card.max-w-2xl {
-  background: rgba(15, 10, 30, 0.85) !important;
-  border: 1px solid rgba(139, 92, 246, 0.25) !important;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 40px rgba(139, 92, 246, 0.05) !important;
+:root[data-theme='dark'] .ai-recommendation-box {
+  background: rgba(11, 8, 19, 0.6);
+  border-color: rgba(77, 124, 15, 0.15);
+  color: #E2E8F0;
 }

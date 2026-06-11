@@ -3,9 +3,115 @@ const logger = require("firebase-functions/logger");
 const Groq = require("groq-sdk");
 const admin = require("firebase-admin");
 const cors = require("cors")({ origin: true });
+const { GEN_MODES, buildModePromptConfig } = require("./lib/aiModes");
 
 admin.initializeApp();
 const db = admin.firestore();
+
+const SEED_MAX = 1_000_000;
+
+// AI model seçimi: SORU ÜRETİMİ güçlü modelle (kalite), kısa sohbet/ipucu hızlı/ucuz modelle.
+const GEN_MODEL = "llama-3.3-70b-versatile"; // çoktan seçmeli soru üretimi
+const CHAT_MODEL = "llama-3.1-8b-instant";   // sohbet asistanı + dinamik ipucu
+
+// ─── SORU HAVUZU YARDIMCILARI (AI üretim + few-shot örnekleme) ────────────────
+// AI few-shot için onaylı havuzdan örnek sorular çeker (verified:true).
+// Salt-okunur; orderBy yok → ek index gerektirmez. Üretim hattını asla bloklamaz.
+async function fetchSampleQuestions({ subject, topic = null, limit = 5 }) {
+  try {
+    // grade kasıtlı olarak sorguya eklenmez — few-shot örnekleri stil/kazanım içindir,
+    // ek bir composite index (category+topic+verified+grade) gerektirmemek için.
+    let ref = db.collection("questions").where("category", "==", subject).where("verified", "==", true);
+    if (topic) ref = ref.where("topic", "==", topic);
+    const snap = await ref.limit(limit * 4).get();
+    let list = snap.docs.map((d) => {
+      const x = d.data();
+      return {
+        question_text: x.text || x.question_text || "",
+        options: Array.isArray(x.options) ? x.options : [],
+        correct_answer: x.correctAnswer || x.correct_answer || null,
+        explanation: x.explanation || "",
+      };
+    });
+    list = list.filter((q) => Array.isArray(q.options) && q.options.length >= 4);
+    // rastgele örnekle
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list.slice(0, limit);
+  } catch (err) {
+    logger.warn("fetchSampleQuestions başarısız:", err.message || err);
+    return [];
+  }
+}
+
+// Ayrıştırılmış AI sorularını `questions` koleksiyonuna yazar (verified:false).
+// Dönen: kaydedilen { id, ...doc } listesi.
+async function saveAIQuestions(parsedList, meta = {}) {
+  const { subject, topic, subTopic, grade, difficulty = "medium", mode = GEN_MODES.STRICT_CURRICULUM, teacherId = null } = meta;
+  const diffStr = typeof difficulty === "number"
+    ? (difficulty === 1 ? "easy" : difficulty === 3 ? "hard" : "medium")
+    : difficulty;
+  const saved = [];
+  for (const g of parsedList) {
+    const docToSave = {
+      category: subject,
+      subject,
+      topic: topic || subject,
+      sub_topic: subTopic || topic || subject,
+      difficulty: diffStr,
+      text: g.question_text,
+      question_text: g.question_text,
+      options: g.options,
+      correctAnswer: g.correct_answer,
+      correct_answer: g.correct_answer,
+      explanation: g.explanation || "",
+      grade: String(grade || "10"),
+      is_ai_generated: true,
+      isAI: true,
+      verified: false,
+      gen_mode: mode,
+      teacherId: teacherId || null,
+      random_seed: Math.floor(Math.random() * SEED_MAX),
+      createdAt: Date.now(),
+    };
+    const ref = await db.collection("questions").add(docToSave);
+    saved.push({ id: ref.id, ...docToSave });
+  }
+  return saved;
+}
+
+// Bir öğrencinin SRS kartlarından henüz tekrar-ustalaşılmamış (consecutiveCorrect=0)
+// yanlışlarını few-shot örneği olarak çeker. Snapshot'lı olduğundan soru silinse bile çalışır.
+async function fetchStudentWrongSamples(studentId, subject, { limit = 5 } = {}) {
+  try {
+    const snap = await db
+      .collection("users").doc(studentId).collection("srs_cards")
+      .where("subject", "==", subject)
+      .where("consecutiveCorrect", "==", 0)
+      .orderBy("lastReviewedAt", "desc")
+      .limit(limit)
+      .get();
+    return snap.docs
+      .map((d) => d.data())
+      .filter((c) => c.snapshot && c.snapshot.question)
+      .map((c) => ({
+        question_text: c.snapshot.question,
+        options: Array.isArray(c.snapshot.choices) ? c.snapshot.choices : [],
+        correct_answer: c.snapshot.answer ?? null,
+        explanation: "",
+      }));
+  } catch (err) {
+    logger.warn("fetchStudentWrongSamples başarısız:", err.message || err);
+    return [];
+  }
+}
+
+// Onaylı havuzdan derive few-shot örnekleriyle tamamlama (fetchSampleQuestions sarmalı).
+async function fetchSamplesForDerive({ subject, topic = null, grade = null, limit = 5 }) {
+  return fetchSampleQuestions({ subject, topic, grade, limit });
+}
 
 // ─── RATE LIMIT: Kullanıcı başına 2 saniyelik bekleme ────────────────────────
 const lastCallMap = new Map();
@@ -65,7 +171,7 @@ function parseTaggedQuestions(text) {
 }
 
 /**
- * getAIResponse — Chatbot mesajlarını işler (Eski adıyla getGeminiResponse).
+ * getAIResponse — Chatbot mesajlarını işler.
  * Model: llama-3.1-8b-instant
  */
 exports.getAIResponse = onRequest(
@@ -137,7 +243,7 @@ exports.getAIResponse = onRequest(
 
         const chatCompletion = await groq.chat.completions.create({
           messages: messages,
-          model: "llama-3.1-8b-instant",
+          model: CHAT_MODEL,
           temperature: 0.5,
           max_tokens: 1024,
         });
@@ -151,7 +257,7 @@ exports.getAIResponse = onRequest(
         logger.error("[GROQ] Hata:", fnError.message || fnError);
         
         const debugInfo = {
-          attemptedModel: "llama-3.1-8b-instant",
+          attemptedModel: CHAT_MODEL,
           errorMessage: fnError.message || null,
           errorStatus: fnError.status || fnError.code || null,
         };
@@ -326,7 +432,7 @@ Lütfen öğrenciyi motive edecek ve bu hatasındaki konsept eksiğini anlaması
             
             const hintCompletion = await groq.chat.completions.create({
               messages: [{ role: "user", content: hintPrompt }],
-              model: "llama-3.1-8b-instant",
+              model: CHAT_MODEL,
               temperature: 0.6,
               max_tokens: 150
             });
@@ -474,27 +580,21 @@ Lütfen öğrenciyi motive edecek ve bu hatasındaki konsept eksiğini anlaması
         // 4. ADIM: Soru bulunamadıysa Groq ile üret ve veritabanına kaydet
         // (JSON yerine satır-etiketli format — LaTeX ters-bölüleri bozulmaz)
         if (!newQuestion && groq) {
-          const prompt = `Lise müfredatına uygun, TÜRKÇE, ${subject} dersi, ${topic} konusu, ${sub_topic || topic} alt başlığına ait, ${nextDifficultyNum} zorluk seviyesinde (1=Kolay, 2=Orta, 3=Zor) YENİ BİR çoktan seçmeli soru üret.
-4 şık birbirinden FARKLI olmalı ve sorunun YALNIZCA TEK bir doğru cevabı bulunmalı. Formülleri LaTeX olarak $...$ arasında yaz.
-
-AYNEN şu formatta ver, başka hiçbir metin ekleme:
-[SORU] soru metni
-[A] birinci şık
-[B] ikinci şık
-[C] üçüncü şık
-[D] dördüncü şık
-[DOGRU] doğru şıkkın harfi (A, B, C veya D)
-[ACIKLAMA] kısa çözüm açıklaması`;
+          // Adaptif sıcak yol STRICT modda kalır (T=0.3 — müfredat güvenli + token tasarrufu).
+          const diffLabel = nextDifficultyNum === 1 ? 'kolay' : (nextDifficultyNum === 3 ? 'zor' : 'orta');
+          const cfg = buildModePromptConfig(GEN_MODES.STRICT_CURRICULUM, {
+            subject, topic, grade: '10', difficulty: diffLabel, count: 1,
+          });
 
           try {
             logger.info(`[GROQ] Generating new question for ${subject} - ${topic}`);
             const chatCompletion = await groq.chat.completions.create({
               messages: [
-                { role: "system", content: "Sen LearnUp asistanısın. Lise müfredatına hakimsin ve istenen çıktı formatına harfiyen uyarsın." },
-                { role: "user", content: prompt }
+                { role: "system", content: cfg.system },
+                { role: "user", content: cfg.prompt }
               ],
-              model: "llama-3.1-8b-instant",
-              temperature: 0.3,
+              model: GEN_MODEL,
+              temperature: cfg.temperature,
               max_tokens: 700,
             });
 
@@ -503,30 +603,12 @@ AYNEN şu formatta ver, başka hiçbir metin ekleme:
             const list = parseTaggedQuestions(generatedText);
 
             if (list.length > 0) {
-              const g = list[0];
-              const difficultyStr = nextDifficultyNum === 1 ? 'easy' : (nextDifficultyNum === 3 ? 'hard' : 'medium');
-              const docToSave = {
-                category: subject,
-                subject: subject,
-                topic: topic,
-                sub_topic: sub_topic || topic,
-                difficulty: difficultyStr,
-                text: g.question_text,
-                question_text: g.question_text,
-                options: g.options,
-                correctAnswer: g.correct_answer,
-                correct_answer: g.correct_answer,
-                explanation: g.explanation,
-                grade: '10',
-                is_ai_generated: true,
-                isAI: true,
-                random_seed: Math.floor(Math.random() * 1000000),
-                createdAt: Date.now()
-              };
-
-              const savedDoc = await db.collection('questions').add(docToSave);
-              newQuestion = { id: savedDoc.id, ...docToSave };
-              logger.info(`Yeni soru üretildi ve havuza eklendi. ID: ${savedDoc.id}`);
+              const saved = await saveAIQuestions([list[0]], {
+                subject, topic, subTopic: sub_topic || topic,
+                grade: '10', difficulty: nextDifficultyNum, mode: GEN_MODES.STRICT_CURRICULUM, teacherId: null,
+              });
+              newQuestion = saved[0];
+              logger.info(`Yeni soru üretildi ve havuza eklendi. ID: ${newQuestion.id}`);
             }
           } catch (genErr) {
             logger.error("Groq soru üretimi başarısız oldu:", genErr);
@@ -576,7 +658,7 @@ AYNEN şu formatta ver, başka hiçbir metin ekleme:
 /**
  * generateQuestions — Öğretmen için AI ile çoktan seçmeli soru üretir.
  * Stateless: Firestore'a yazmaz; üretilen sorular client tarafından onaylanıp kaydedilir.
- * Model: llama-3.1-8b-instant
+ * Model: GEN_MODEL (llama-3.3-70b-versatile) — kalite için güçlü model.
  */
 exports.generateQuestions = onRequest(
   { maxInstances: 10, cors: true, secrets: ["GROQ_API_KEY"] },
@@ -595,7 +677,7 @@ exports.generateQuestions = onRequest(
       if (req.method !== "POST") return res.status(405).json({ error: "Method Not Allowed" });
 
       try {
-        const { subject, topic, grade, count, difficulty } = req.body;
+        const { subject, topic, grade, count, difficulty, mode, persist } = req.body;
         if (!subject || !topic) {
           return res.status(400).json({ error: "subject ve topic alanları gerekli." });
         }
@@ -617,31 +699,26 @@ exports.generateQuestions = onRequest(
 
         const groq = new Groq({ apiKey });
 
-        // NOT: JSON formatı, LaTeX ters-bölü işaretleri (\frac, \Delta, \,) JSON'da
-        // geçersiz kaçış oluşturduğu için reddediliyor. Bunun yerine JSON kaçışı
-        // gerektirmeyen satır-etiketli metin formatı kullanılır (bkz. parseTaggedQuestions).
-        const prompt = `Lise ${gradeStr}. sınıf müfredatına uygun, TÜRKÇE, ${subject} dersi, "${topic}" konusuna ait, ${diffStr} zorlukta ${qCount} adet çoktan seçmeli soru üret.
-Her sorunun 4 şıkkı (A, B, C, D) olmalı; şıklar birbirinden FARKLI olmalı ve sorunun YALNIZCA TEK bir doğru cevabı bulunmalı.
-Matematik/fizik formüllerini LaTeX olarak $...$ arasında yaz (örn: $f(x) = 3x^2$, $\\frac{d}{dx}$).
+        // ANALYZE_AND_DERIVE modunda onaylı havuzdan few-shot örnekleri çek.
+        // (subject Türkçe gelirse örnek bulunamaz → strict gövdeye düşer, güvenli.)
+        let samples = [];
+        if (String(mode || '').toLowerCase() === GEN_MODES.ANALYZE_AND_DERIVE) {
+          samples = await fetchSampleQuestions({ subject, topic, grade: gradeStr, limit: 5 });
+        }
 
-Her soruyu AYNEN aşağıdaki formatta ver. Her etiket ayrı bir satırda olsun; numara, başlık veya ek açıklama YAZMA. Sorular arasına bir boş satır koy:
+        // Moda göre prompt yapılandırması (strict default). Satır-etiketli format korunur.
+        const cfg = buildModePromptConfig(mode, {
+          subject, topic, grade: gradeStr, difficulty: diffStr, count: qCount, samples,
+        });
 
-[SORU] soru metni
-[A] birinci şık
-[B] ikinci şık
-[C] üçüncü şık
-[D] dördüncü şık
-[DOGRU] doğru şıkkın harfi (A, B, C veya D)
-[ACIKLAMA] kısa çözüm açıklaması`;
-
-        logger.info(`[GROQ] generateQuestions: ${subject} - ${topic} (${qCount} soru)`);
+        logger.info(`[GROQ] generateQuestions: ${subject} - ${topic} (${qCount} soru, mod=${cfg.mode})`);
         const chatCompletion = await groq.chat.completions.create({
           messages: [
-            { role: "system", content: "Sen LearnUp asistanısın. Lise müfredatına hakimsin ve istenen çıktı formatına harfiyen uyarsın." },
-            { role: "user", content: prompt }
+            { role: "system", content: cfg.system },
+            { role: "user", content: cfg.prompt }
           ],
-          model: "llama-3.1-8b-instant",
-          temperature: 0.4,
+          model: GEN_MODEL,
+          temperature: cfg.temperature,
           max_tokens: 2048,
         });
 
@@ -654,11 +731,130 @@ Her soruyu AYNEN aşağıdaki formatta ver. Her etiket ayrı bir satırda olsun;
           return res.status(502).json({ error: "Soru üretilemedi. Lütfen tekrar deneyin." });
         }
 
-        logger.info(`[GROQ] ${questions.length} soru üretildi.`);
-        return res.status(200).json({ success: true, questions });
+        // persist=true ise sorular doğrudan havuza (verified:false) yazılır;
+        // varsayılan false → öğretmen panelinde incele-sonra-ekle UX'i korunur.
+        let questionIds;
+        if (persist) {
+          const teacherId = await resolveUserId(req);
+          const saved = await saveAIQuestions(questions, {
+            subject, topic, subTopic: topic, grade: gradeStr, difficulty: diffStr, mode: cfg.mode, teacherId,
+          });
+          questionIds = saved.map((s) => s.id);
+        }
+
+        logger.info(`[GROQ] ${questions.length} soru üretildi (mod=${cfg.mode}).`);
+        return res.status(200).json({ success: true, questions, mode: cfg.mode, questionIds });
 
       } catch (fnError) {
         logger.error("[GROQ] generateQuestions Hata:", fnError.message || fnError);
+        return res.status(500).json({ error: fnError.message || "Sunucu hatası." });
+      }
+    });
+  }
+);
+
+/**
+ * generateTargetedSet — Öğretmen için bir öğrencinin yanlışlarına göre kişiselleştirilmiş
+ * soru seti üretir. Öğrencinin SRS yanlışlarını (snapshot'lı) ANALYZE_AND_DERIVE few-shot'una
+ * verir; eksik kalırsa onaylı havuzdan tamamlar. Sonuç targeted_assignments doc'una yazılır.
+ * Body: { studentId, subject, topic?, grade?, count? }
+ */
+exports.generateTargetedSet = onRequest(
+  { maxInstances: 10, cors: true, secrets: ["GROQ_API_KEY"] },
+  (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    if (req.method === "OPTIONS") return res.status(204).send("");
+    cors(req, res, async () => {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method Not Allowed" });
+
+      try {
+        const teacherId = await resolveUserId(req);
+        if (!teacherId) return res.status(400).json({ error: "Öğretmen kimliği gerekli." });
+
+        const { studentId, subject, topic = null, grade = null, count } = req.body || {};
+        if (!studentId || !subject) {
+          return res.status(400).json({ error: "studentId ve subject alanları gerekli." });
+        }
+
+        const rateLimitKey = teacherId || req.ip || "anonymous";
+        if (isRateLimited(rateLimitKey)) {
+          return res.status(429).json({ error: "Çok hızlı istek. 2 saniye bekleyin.", retryAfterMs: RATE_LIMIT_MS });
+        }
+
+        const apiKey = process.env.GROQ_API_KEY;
+        if (!apiKey) {
+          logger.error("GROQ_API_KEY bulunamadı!");
+          return res.status(500).json({ error: "Sunucu yapılandırma hatası (GROQ_API_KEY eksik)." });
+        }
+
+        const qCount = Math.min(10, Math.max(1, Number(count) || 5));
+        const gradeStr = grade ? String(grade) : "10";
+
+        // 1) Öğrencinin yanlışları → few-shot
+        let samples = await fetchStudentWrongSamples(studentId, subject, { limit: qCount });
+        const sourceWrongCount = samples.length;
+        // 2) Eksik kalırsa onaylı havuzdan tamamla
+        let toppedUpCount = 0;
+        if (samples.length < qCount) {
+          const extra = await fetchSamplesForDerive({ subject, topic, grade: gradeStr, limit: qCount - samples.length });
+          toppedUpCount = extra.length;
+          samples = samples.concat(extra);
+        }
+
+        const cfg = buildModePromptConfig(GEN_MODES.ANALYZE_AND_DERIVE, {
+          subject, topic: topic || subject, grade: gradeStr, difficulty: "orta", count: qCount, samples,
+        });
+
+        const groq = new Groq({ apiKey });
+        logger.info(`[GROQ] generateTargetedSet: öğrenci=${studentId} ders=${subject} (${qCount} soru, ${sourceWrongCount} yanlış kaynaklı)`);
+        const chatCompletion = await groq.chat.completions.create({
+          messages: [
+            { role: "system", content: cfg.system },
+            { role: "user", content: cfg.prompt }
+          ],
+          model: GEN_MODEL,
+          temperature: cfg.temperature,
+          max_tokens: 2048,
+        });
+
+        const parsed = parseTaggedQuestions(chatCompletion.choices[0]?.message?.content || "");
+        if (parsed.length === 0) {
+          return res.status(502).json({ error: "Hedefli soru üretilemedi. Lütfen tekrar deneyin." });
+        }
+
+        const saved = await saveAIQuestions(parsed, {
+          subject, topic: topic || subject, subTopic: topic || subject,
+          grade: gradeStr, difficulty: "medium", mode: GEN_MODES.ANALYZE_AND_DERIVE, teacherId,
+        });
+        const questionIds = saved.map((s) => s.id);
+
+        const docRef = await db.collection("targeted_assignments").add({
+          teacherId,
+          studentId,
+          subject,
+          topic: topic || null,
+          grade: gradeStr,
+          mode: GEN_MODES.ANALYZE_AND_DERIVE,
+          questionIds,
+          sourceWrongCount,
+          toppedUpCount,
+          status: "draft",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        logger.info(`[GROQ] Hedefli set oluşturuldu: ${docRef.id} (${questionIds.length} soru)`);
+        return res.status(200).json({
+          success: true,
+          assignmentId: docRef.id,
+          questionIds,
+          sourceWrongCount,
+          toppedUpCount,
+        });
+
+      } catch (fnError) {
+        logger.error("[GROQ] generateTargetedSet Hata:", fnError.message || fnError);
         return res.status(500).json({ error: fnError.message || "Sunucu hatası." });
       }
     });
@@ -674,6 +870,7 @@ const { xpForAnswer, todayISO, getWeekId, applyStreak } = require("./lib/gamific
 const { generateDailyQuests, applyAnswerToQuests } = require("./lib/quests");
 const { resolveTierWeek } = require("./lib/league");
 const { evaluateBadges } = require("./lib/badges");
+const { applySrsAnswer } = require("./lib/srs");
 
 // levelSystem.js ile aynı eşikler (doğru cevap sayısına göre seviye)
 const LEVEL_THRESHOLDS = [0, 5, 15, 30, 60, 100, 150, 200];
@@ -795,6 +992,8 @@ exports.recordAnswer = onRequest(
       isSkipped = false,
       attemptNumber = 1,
       durationSec = 0,
+      snapshot = null,
+      attemptId = null,
     } = req.body || {};
 
     const today = todayISO();
@@ -868,6 +1067,46 @@ exports.recordAnswer = onRequest(
       xp: xpGained,
       timestamp: admin.firestore.FieldValue.serverTimestamp(),
     });
+
+    // ─── SRS (Yanlışlarım) — users/{uid}/srs_cards/{questionId} ───────────────
+    // İzole: SRS hatası asla gamification yanıtını 500'lemez. Yalnızca terminal
+    // (doğru/yanlış) cevaplarda kutuyu ilerletir; boş bırakmada yalnızca snapshot
+    // tazelenir. attemptId ile aynı cevabın iki kez işlenmesi engellenir.
+    if (questionId && isCorrect !== null && isCorrect !== undefined) {
+      try {
+        const cardRef = userRef.collection("srs_cards").doc(String(questionId));
+        const cardSnap = await cardRef.get();
+        const prev = cardSnap.exists ? cardSnap.data() : null;
+        if (!prev || prev.lastAttemptId == null || prev.lastAttemptId !== attemptId || attemptId == null) {
+          const now = Date.now();
+          const next = applySrsAnswer(prev, { isCorrect: isCorrect === true, now });
+          const card = {
+            questionId: String(questionId),
+            box: next.box,
+            consecutiveCorrect: next.consecutiveCorrect,
+            totalAttempts: next.totalAttempts,
+            nextReviewAt: admin.firestore.Timestamp.fromMillis(next.nextReviewAtMs),
+            lastReviewedAt: admin.firestore.Timestamp.fromMillis(next.lastReviewedAtMs),
+            subject,
+            topic: topic || null,
+            sub_topic: subTopic || topic || null,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          };
+          if (attemptId != null) card.lastAttemptId = attemptId;
+          // snapshot yalnızca geçerliyse yazılır (4 şık + soru metni) → merge ile korunur
+          if (snapshot && snapshot.question && Array.isArray(snapshot.choices) && snapshot.choices.length >= 4) {
+            card.snapshot = {
+              question: String(snapshot.question),
+              choices: snapshot.choices,
+              answer: snapshot.answer ?? null,
+            };
+          }
+          await cardRef.set(card, { merge: true });
+        }
+      } catch (srsErr) {
+        logger.warn("SRS kartı güncellenemedi:", srsErr.message || srsErr);
+      }
+    }
 
     // Kullanıcı dökümanı (gamification + yeni rozetler)
     const updates = { gamification: g };

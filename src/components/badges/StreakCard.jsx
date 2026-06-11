@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Flame, Snowflake } from 'lucide-react';
 import { useUserStats } from '../../contexts/UserStatsContext';
+import StreakFreezeModal from './StreakFreezeModal';
 
 const MILESTONES = [7, 30, 100];
 
@@ -9,6 +10,7 @@ const MILESTONES = [7, 30, 100];
 // — böylece aktivite kartıyla aynı değeri gösterir.
 export default function StreakCard() {
   const { gamification, stats } = useUserStats();
+  const [freezeOpen, setFreezeOpen] = useState(false);
   const streak = gamification?.streak || {};
   const count = stats?.streakDays || 0;
   const freezes = streak.freezesAvailable || 0;
@@ -61,6 +63,16 @@ export default function StreakCard() {
       {longest > 0 && (
         <p className="text-[11px] text-slate-500 mt-2">En uzun serin: {longest} gün</p>
       )}
+
+      <button
+        type="button"
+        onClick={() => setFreezeOpen(true)}
+        className="ds-btn-ghost w-full mt-3 !py-1.5 !text-xs flex items-center justify-center gap-1.5"
+      >
+        <Snowflake size={14} aria-hidden="true" /> Seriyi Dondur ({freezes} hak)
+      </button>
+
+      <StreakFreezeModal isOpen={freezeOpen} onClose={() => setFreezeOpen(false)} />
     </section>
   );
 }

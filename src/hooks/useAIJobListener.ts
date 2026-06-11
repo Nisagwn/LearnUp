@@ -22,7 +22,7 @@ export interface AIJobDocument {
  * @param db The initialized Firestore instance
  * @param collectionName The name of the collection (e.g., 'ai_jobs')
  * @param documentId The ID of the document to listen to
- * @param triggerAIApiCallback The actual async function that calls Gemini/Backend
+ * @param triggerAIApiCallback The actual async function that calls the AI backend (Claude Sonnet 4.6)
  */
 export const useAIJobListener = (
   db: Firestore,

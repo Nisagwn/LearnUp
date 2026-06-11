@@ -23,7 +23,7 @@ export const ToastProvider = ({ children }) => {
   return (
     <ToastContext.Provider value={{ addToast, removeToast, success, error, info }}>
       {children}
-      <div className="fixed top-6 right-6 z-50 flex flex-col gap-3 pointer-events-auto max-w-md">
+      <div className="fixed top-6 right-6 flex flex-col gap-3 pointer-events-auto max-w-md" style={{ zIndex: 12000 }}>
         {toasts.map(toast => (
           <Toast
             key={toast.id}

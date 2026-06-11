@@ -17,7 +17,7 @@ export default function QuestsPanel() {
     try {
       const res = await claimQuestReward(q.id);
       celebrate('quest');
-      success('Ödül Alındı! 🎁', `+${res.rewardXP} XP kazandın.`);
+      success('Ödül Alındı! 🎁', `+${res.rewardXP} Puan kazandın.`);
     } catch (err) {
       error('Hata', err.message || 'Ödül alınamadı.');
     } finally {
@@ -28,7 +28,7 @@ export default function QuestsPanel() {
   return (
     <section className="ds-card">
       <h3 className="font-bold text-white mb-3 flex items-center gap-2">
-        <Target size={18} className="text-indigo-400" aria-hidden="true" /> Günlük Görevler
+        <Target size={18} className="text-lime-600" aria-hidden="true" /> Günlük Görevler
       </h3>
 
       {quests.length === 0 ? (
@@ -43,7 +43,7 @@ export default function QuestsPanel() {
                 <div className="flex items-center gap-2 mb-1.5">
                   <span className="text-lg" aria-hidden="true">{q.emoji}</span>
                   <span className="text-sm font-semibold text-white flex-1 min-w-0">{q.title}</span>
-                  <span className="text-xs font-bold text-amber-300 whitespace-nowrap">+{q.rewardXP} XP</span>
+                  <span className="text-xs font-bold text-amber-300 whitespace-nowrap">+{q.rewardXP} Puan</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="flex-1 h-2 bg-white/5 rounded-full overflow-hidden">

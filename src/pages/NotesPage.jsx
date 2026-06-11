@@ -2,9 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { StickyNote, Plus, Pencil, Trash2 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
-import { useUserStats } from '../contexts/UserStatsContext';
 import { useToast } from '../components/ToastProvider';
-import Header from '../components/Header';
 import Modal from '../components/ui/Modal';
 import { FormField, Input, TextArea, Select } from '../components/ui/FormField';
 import { SkeletonCard } from '../components/ui/Skeleton';
@@ -16,7 +14,6 @@ import { safeServerTimestamp } from '../utils/safeTimestamp';
 const SUBJECTS = ['Genel', 'Matematik', 'Fizik', 'Kimya', 'Biyoloji', 'Edebiyat', 'Coğrafya', 'Din Kültürü', 'Felsefe'];
 
 export default function NotesPage() {
-  const { userProfile, currentUser } = useUserStats();
   const { success, error } = useToast();
   const [notes, setNotes] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -103,8 +100,6 @@ export default function NotesPage() {
 
   return (
     <div className="dashboard student-dashboard animate-fade-in pb-8">
-      <Header userData={userProfile || currentUser} />
-
       <div className="dashboard-header mb-6 mt-4 flex flex-col md:flex-row md:items-end md:justify-between gap-3">
         <div>
           <h1 className="page-title flex items-center gap-2"><StickyNote size={26} /> Notlarım</h1>
@@ -153,7 +148,7 @@ export default function NotesPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2 mb-2 text-xs">
-                {n.subject && <span className="px-2 py-0.5 bg-indigo-500/15 text-indigo-300 rounded">{n.subject}</span>}
+                {n.subject && <span className="px-2 py-0.5 bg-[#4D7C0F]/12 text-[#3F6212] rounded">{n.subject}</span>}
                 <span className="text-slate-500">{formatDate(n.updatedAt)}</span>
               </div>
               <p className="text-sm text-slate-300 whitespace-pre-line line-clamp-4">{n.body}</p>

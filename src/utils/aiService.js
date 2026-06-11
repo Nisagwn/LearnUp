@@ -1,7 +1,7 @@
 // ─── AI Service (Backend Proxy - Firebase Cloud Functions) ──────────────
-// frontend (Tarayıcı) artık direkt Google sunucularıyla konuşmuyor.
-// Bunun yerine Firebase Cloud Function (getAIResponse) üzerinden gidiyor.
-// Bu sayede API Key güvenliği Secrets Manager ile sağlanmış oluyor.
+// frontend (Tarayıcı) AI sağlayıcısıyla (Claude Sonnet 4.6) doğrudan konuşmaz.
+// Bunun yerine paylaşılan Firebase Cloud Function (getAIResponse) üzerinden gidiyor.
+// Bu sayede API Key güvenliği (ANTHROPIC_API_KEY) Secret Manager ile sağlanmış oluyor.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { db, auth } from '../firebase';
@@ -59,7 +59,13 @@ export async function generateDynamicHint(quizContext) {
 Öğrenci: Türk lise, ${grade || '10'}. sınıf — ${subject || 'Genel'} dersi.
 [BAĞLAM SONU]
 
-Aşağıdaki soru için öğrenciye CEVABI VERMEDEn, sadece doğru cevabı bulmalarına yardımcı olacak 1-2 cümlelik kısa ve net bir ipucu yaz. İpucu Türkçe olsun, anlaşılır olsun, doğrudan cevabı içermesin.
+Aşağıdaki soru için öğrenciye CEVABI VERMEDEn rehberlik eden, dolu ve açıklayıcı bir ipucu yaz.
+Kurallar:
+- 3-5 cümle olsun; çok kısa kesme, öğrenciyi yormadan yeterince yönlendir.
+- Doğru cevabı, doğru şıkkı veya sonucu ASLA söyleme.
+- Soruyu çözmek için gereken kavramı/kuralı/formülü hatırlat ve hangi adımdan başlanacağını, nasıl ilerleneceğini anlat.
+- Varsa öğrencinin sık yaptığı hataya veya dikkat etmesi gereken tuzağa kısaca değin.
+- Türkçe, sıcak ve anlaşılır bir dille yaz; akıcı cümleler kur.
 
 Soru: ${questionText}
 ${optionsText ? `Seçenekler:\n${optionsText}` : ''}
@@ -206,6 +212,29 @@ class ChatSession {
 
     this._inFlight = false;
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// GEÇİCİ (kullanıcı isteğiyle): onay kuyruğundaki ETİKETSİZ sorulara hızlı
+// AI konu önerisi. getAIResponse'u tek-atış kullanır; sohbet geçmişine YAZMAZ.
+// Kaldırmak için: bu fonksiyonu + QuestionPool'daki "AI ile Etiketle" butonunu sil.
+// ─────────────────────────────────────────────────────────────────────────
+export async function suggestTopicForQuestion({ text, subject, grade }) {
+  const prompt = `Aşağıdaki ${grade || '10'}. sınıf ${subject || ''} çoktan seçmeli sorusunun Türk müfredatındaki KONU başlığını belirle.
+SADECE konu adını yaz (2-5 kelime, Türkçe). Açıklama, tırnak veya noktalama ekleme.
+Soru: ${String(text || '').slice(0, 600)}`;
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ history: [], userMessage: prompt }),
+  });
+  if (!res.ok) throw new Error(`Konu önerilemedi (${res.status})`);
+  const data = await res.json();
+  let topic = String(data.reply || '').trim();
+  // İlk satır + baştaki/sondaki tırnak-nokta temizliği + makul uzunluk
+  topic = topic.split('\n')[0].replace(/^["'“”\s.]+|["'“”\s.]+$/g, '').slice(0, 60).trim();
+  if (!topic || /^\W*$/.test(topic)) throw new Error('AI geçerli bir konu döndürmedi.');
+  return topic;
 }
 
 export function createChatSession(history = [], uid = null, chatId = null) {

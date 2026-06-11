@@ -23,6 +23,19 @@ service cloud.firestore {
       match /chats/{chatId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      // SRS (Yanlışlarım) kartları — kullanıcı yalnızca kendi destesini okur.
+      // Sunucu (recordAnswer / backfill) Admin SDK ile yazar; kurallar istemci erişimini yönetir.
+      match /srs_cards/{cardId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    // Hedefli atamalar — öğretmen üretir/yönetir; herkes okur (öğrenci atanan seti görür).
+    match /targeted_assignments/{id} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.teacherId == request.auth.uid;
+      allow update, delete: if request.auth != null && resource.data.teacherId == request.auth.uid;
     }
 
     // Haftalık lig sıralama kayıtları — herkes okur; yalnızca Cloud Functions yazar.

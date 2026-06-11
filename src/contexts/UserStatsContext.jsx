@@ -2,14 +2,22 @@ import React, { createContext, useState, useEffect, useCallback } from 'react';
 import { auth, db } from '../firebase';
 import { doc, collection, query, where, onSnapshot, getDocs } from 'firebase/firestore';
 import { ensureDailyState } from '../utils/gamificationApi';
+import { getLevelInfo } from '../utils/levelSystem';
+import resolveSubject, { CANONICAL_SUBJECTS_TR } from '../utils/subjects';
+
+// Ham ders/kategori değerini (İngilizce kategori, alternatif yazım, AI özel konusu)
+// kanonik Türkçe derse çözer. Tanınmayan (alt konu / AI başlığı) → 'Diğer' kovası.
+// → "Ders Bazlı İstatistik" yalnız gerçek dersleri gösterir, çakışan satırlar birleşir.
+const canonicalSubject = (raw) => {
+  const tr = resolveSubject(raw).tr;
+  return CANONICAL_SUBJECTS_TR.includes(tr) ? tr : 'Diğer';
+};
 
 export const UserStatsContext = createContext();
 
-const LEVEL_CONFIG = {
-  baseDailyXP: 100,
-  xpPerLevel: 500,
-  getLevelFromXP: (xp) => Math.floor((xp || 0) / 500) + 1,
-};
+// Seviye TEK kaynaktan gelir: doğru cevap sayısına göre levelSystem.js eşikleri
+// (Pano hero, ProfileDrawer, nav çipi ve backend recordAnswer ile aynı hesap).
+const levelFromCorrect = (correctAnswers) => getLevelInfo(correctAnswers).levelData.level;
 
 const getTimestampMs = (value) => {
   if (!value) return 0;
@@ -28,6 +36,40 @@ const formatLocalISO = (date) => {
   return `${y}-${m}-${d}`;
 };
 
+// Learn feed girdilerini MEVCUT user_logs listener'ından türetir (yeni okuma YOK).
+//  - lastSolvedBySubject: ders → en son çözüm zamanı (ms)
+//  - weakSubTopicBySubject: ders → en çok yanlış yapılan alt-konu {subTopic, wrongCount}
+//  - srsDueCount: en son cevabı yanlış olan benzersiz soru sayısı (SRS "due" proxy'si)
+function deriveFeedInputs(answers) {
+  const lastSolvedBySubject = {};
+  const wrongBySubjSub = {};
+  const latestByQ = {};
+  (answers || []).forEach((a) => {
+    const subj = a.subject || a.category || 'Genel';
+    const ms = getTimestampMs(a.timestamp);
+    if (ms > (lastSolvedBySubject[subj] || 0)) lastSolvedBySubject[subj] = ms;
+    const isCorrect = a.isCorrect === true;
+    const isSkipped = a.isSkipped === true || a.skipped === true;
+    if (!isCorrect && !isSkipped) {
+      const st = a.sub_topic || a.subTopic || a.topic || 'Genel';
+      wrongBySubjSub[subj] = wrongBySubjSub[subj] || {};
+      wrongBySubjSub[subj][st] = (wrongBySubjSub[subj][st] || 0) + 1;
+    }
+    if (a.questionId) {
+      const prev = latestByQ[a.questionId];
+      if (!prev || ms > prev.ms) latestByQ[a.questionId] = { ms, isWrong: !isCorrect && !isSkipped };
+    }
+  });
+  const weakSubTopicBySubject = {};
+  Object.entries(wrongBySubjSub).forEach(([subj, m]) => {
+    let best = null;
+    Object.entries(m).forEach(([st, c]) => { if (!best || c > best.wrongCount) best = { subTopic: st, wrongCount: c }; });
+    if (best) weakSubTopicBySubject[subj] = best;
+  });
+  const srsDueCount = Object.values(latestByQ).filter((x) => x.isWrong).length;
+  return { lastSolvedBySubject, weakSubTopicBySubject, srsDueCount };
+}
+
 export function UserStatsProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -39,6 +81,10 @@ export function UserStatsProvider({ children }) {
   const [masteryScores, setMasteryScores] = useState({});
   const [weeklyData, setWeeklyData] = useState([]);
   const [monthlyData, setMonthlyData] = useState([]);
+  // GitHub stili heatmap için — son 90 günün günlük aktivite sayıları
+  const [dailyActivity, setDailyActivity] = useState([]);
+  // Learn feed girdileri (user_logs'tan türetilir; ekstra okuma yok)
+  const [feedDerived, setFeedDerived] = useState({ lastSolvedBySubject: {}, weakSubTopicBySubject: {}, srsDueCount: 0 });
   const [classRanking, setClassRanking] = useState({
     rank: null,
     total: null,
@@ -126,6 +172,27 @@ export function UserStatsProvider({ children }) {
     return { weeklyArray, monthlyArray };
   }, []);
 
+  // Son N günü (varsayılan 90) günlük cevap sayısıyla doldurur — heatmap için.
+  const calculateDailyActivity = useCallback((userAnswers, days = 90) => {
+    const now = new Date();
+    const dayMap = {};
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      d.setHours(0, 0, 0, 0);
+      dayMap[formatLocalISO(d)] = { count: 0, correct: 0 };
+    }
+    (userAnswers || []).forEach((answer) => {
+      const ts = answer.timestamp;
+      const date = ts?.toDate?.() ?? (ts instanceof Date ? ts : new Date());
+      const iso = formatLocalISO(date);
+      if (dayMap[iso]) {
+        dayMap[iso].count++;
+        if (answer.isCorrect === true) dayMap[iso].correct++;
+      }
+    });
+    return Object.entries(dayMap).map(([date, v]) => ({ date, count: v.count, correct: v.correct }));
+  }, []);
+
   const calculateStatsFromAnswers = useCallback((userAnswers) => {
     if (!userAnswers || userAnswers.length === 0) {
       return {
@@ -142,7 +209,7 @@ export function UserStatsProvider({ children }) {
       else if (isSkipped) skippedCount++;
       else wrongCount++;
       totalXP += answer.xp || (isCorrect ? 10 : 2);
-      const subject = answer.subject || answer.category || 'Genel';
+      const subject = canonicalSubject(answer.subject || answer.category || 'Genel');
       if (!subjectMap[subject]) subjectMap[subject] = { solved_count: 0, score: 0, xp_gained: 0 };
       subjectMap[subject].solved_count++;
       if (isCorrect) subjectMap[subject].score++;
@@ -151,7 +218,7 @@ export function UserStatsProvider({ children }) {
     const totalSolved = userAnswers.length;
     const net = correctCount - wrongCount * 0.25;
     const successRate = totalSolved > 0 ? Math.round((correctCount / totalSolved) * 100) : 0;
-    const level = LEVEL_CONFIG.getLevelFromXP(totalXP);
+    const level = levelFromCorrect(correctCount);
     const streak = calculateStreak(userAnswers);
     const todayIso = formatLocalISO(new Date());
     const todaySolved = userAnswers.reduce((acc, answer) => {
@@ -243,6 +310,7 @@ export function UserStatsProvider({ children }) {
 
       const calculated = calculateStatsFromAnswers(answers);
       const { weeklyArray, monthlyArray } = calculateWeeklyAndMonthly(answers);
+      const dailyArr = calculateDailyActivity(answers, 90);
 
       setStats({
         totalSolved: calculated.totalSolved,
@@ -270,6 +338,8 @@ export function UserStatsProvider({ children }) {
       setMasteryScores(mastery);
       setWeeklyData(weeklyArray);
       setMonthlyData(monthlyArray);
+      setDailyActivity(dailyArr);
+      setFeedDerived(deriveFeedInputs(answers));
       setLoading(false);
     }, (err) => {
       console.warn('Answers listener error:', err);
@@ -277,7 +347,7 @@ export function UserStatsProvider({ children }) {
       setLoading(false);
     });
     unsubscribeRefs.current.answers = unsubAnswers;
-  }, [calculateStatsFromAnswers, calculateWeeklyAndMonthly, loadClassRanking]);
+  }, [calculateStatsFromAnswers, calculateWeeklyAndMonthly, calculateDailyActivity, loadClassRanking]);
 
   useEffect(() => {
     const unsubAuth = auth.onAuthStateChanged((user) => {
@@ -325,7 +395,9 @@ export function UserStatsProvider({ children }) {
 
   const value = {
     currentUser, userProfile, stats: mergedStats, gamification, masteryScores,
-    weeklyData, monthlyData, classRanking, loading, error,
+    weeklyData, monthlyData, dailyActivity, classRanking, loading, error,
+    // Learn feed girdileri (deterministik; ekstra Firestore okuması yok)
+    learnInputs: feedDerived,
   };
 
   return <UserStatsContext.Provider value={value}>{children}</UserStatsContext.Provider>;

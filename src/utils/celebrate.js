@@ -23,39 +23,42 @@ function burst(opts) {
 
 /**
  * @param {'correct'|'wrong'|'milestone'|'levelup'|'quest'|'badge'|'league'|'session'} type
+ * @param {{ confetti?: boolean }} [opts] - confetti:false → yalnız ses (yanlış cevapta
+ *   kazanılan görev/rozet için konfeti patlatmamak üzere; bildirim toast'u yine gösterilir).
  */
-export function celebrate(type) {
+export function celebrate(type, { confetti: withConfetti = true } = {}) {
+  const pop = (o) => { if (withConfetti) burst(o); };
   switch (type) {
     case 'correct':
       playSound('correct');
-      burst({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
+      pop({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
       break;
     case 'wrong':
       playSound('wrong');
       break;
     case 'milestone':
       playSound('streak');
-      burst({ particleCount: 160, spread: 110, origin: { y: 0.6 } });
+      pop({ particleCount: 160, spread: 110, origin: { y: 0.6 } });
       break;
     case 'levelup':
       playSound('levelup');
-      burst({ particleCount: 140, spread: 100 });
+      pop({ particleCount: 140, spread: 100 });
       break;
     case 'quest':
       playSound('quest');
-      burst({ particleCount: 50, spread: 60, scalar: 0.85, origin: { y: 0.7 } });
+      pop({ particleCount: 50, spread: 60, scalar: 0.85, origin: { y: 0.7 } });
       break;
     case 'badge':
       playSound('levelup');
-      burst({ particleCount: 120, spread: 90 });
+      pop({ particleCount: 120, spread: 90 });
       break;
     case 'league':
       playSound('league');
-      burst({ particleCount: 120, spread: 100 });
+      pop({ particleCount: 120, spread: 100 });
       break;
     case 'session':
       playSound('levelup');
-      burst({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
+      pop({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
       break;
     default:
       break;

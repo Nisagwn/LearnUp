@@ -1,18 +1,51 @@
 import React, { useState, useEffect } from 'react';
-import { User, GraduationCap, CalendarDays, Sun, Moon, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
+import {
+  User, GraduationCap, CalendarDays, Sun, Moon, Volume2, VolumeX,
+  Target, Mail, IdCard, LogOut, Palette, Pencil, BookOpen,
+  Camera, Sparkles, School, Link2, Flame, Zap, BarChart3, ShieldCheck,
+  Bell, ClipboardCheck, FilePlus2, ArrowRight, Lock, KeyRound, Trash2,
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { auth, db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { signOut } from 'firebase/auth';
 import { getLevelInfo } from '../utils/levelSystem';
 import { useUserStats } from '../contexts/UserStatsContext';
 import { SkeletonCard } from '../components/ui/Skeleton';
 import { isSoundEnabled, setSoundEnabled, playSound } from '../utils/sound';
+import DailyGoalModal from '../components/badges/DailyGoalModal';
+import { useToast } from '../components/ToastProvider';
+import { AVATARS, getAvatarSrc } from '../utils/avatars';
+import { containerStagger, itemRise } from '../utils/motion';
+import { updateTeacherNotifPref } from '../services/teacherProfileApi';
+import ChangePasswordModal from '../components/settings/ChangePasswordModal';
+import DeleteAccountModal from '../components/settings/DeleteAccountModal';
+import ClassManager from '../components/ClassManager';
+import './SettingsPage.css';
+
+const initialTheme = () =>
+  document.documentElement.getAttribute('data-theme') || localStorage.getItem('theme') || 'light';
 
 export default function SettingsPage() {
+  const navigate = useNavigate();
   const { stats } = useUserStats();
+  const { success, error } = useToast();
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
+  const [theme, setTheme] = useState(initialTheme);
   const [soundOn, setSoundOn] = useState(isSoundEnabled());
+  const [goal, setGoal] = useState(20);
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  // Öğretmen bildirim tercihleri (yalnız Firestore; gerçek push teslimi Faz 14)
+  const [notifPrefs, setNotifPrefs] = useState({ assignmentSubmissions: true, questionSubmissions: true });
+  // Genel bildirim tercihi (users.notificationsEnabled) — gerçek FCM teslimi Faz 14
+  const [notifEnabled, setNotifEnabled] = useState(true);
+  const [savingNotif, setSavingNotif] = useState(false);
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   const applySound = (on) => {
     setSoundEnabled(on);
@@ -20,70 +53,116 @@ export default function SettingsPage() {
     if (on) playSound('correct');
   };
 
+  const selectAvatar = async (id) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || savingAvatar || profile?.avatar === id) return;
+    setSavingAvatar(true);
+    const prev = profile?.avatar;
+    setProfile((p) => ({ ...p, avatar: id }));
+    try {
+      await updateDoc(doc(db, 'users', uid), { avatar: id });
+      success('Avatar Güncellendi', 'Profil avatarın değiştirildi.');
+      setAvatarOpen(false);
+    } catch (err) {
+      console.error('Avatar kaydedilemedi:', err);
+      setProfile((p) => ({ ...p, avatar: prev }));
+      error('Hata', 'Avatar kaydedilirken bir sorun oluştu.');
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('theme', theme);
   }, [theme]);
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      const user = auth.currentUser;
-      if (!user) { setLoading(false); return; }
-
-      const baseline = {
-        uid: user.uid,
-        email: user.email,
-        displayName: user.displayName || null,
-      };
-
-      try {
-        const snap = await getDoc(doc(db, 'users', user.uid));
-        if (snap.exists()) {
-          const profileData = snap.data();
-          let teacherName = '';
-          let fetchedClassCode = '';
-
-          if (profileData.role === 'student' && profileData.teacherId) {
-            try {
-              const teacherSnap = await getDoc(doc(db, 'users', profileData.teacherId));
-              if (teacherSnap.exists()) {
-                const teacherData = teacherSnap.data();
-                teacherName = teacherData.name || teacherData.fullName || 'Bilinmeyen Öğretmen';
-                fetchedClassCode = teacherData.classCode || '';
-              }
-            } catch (tErr) {
-              console.warn('Öğretmen bilgisi çekilemedi:', tErr.message);
+  const fetchProfile = async () => {
+    const user = auth.currentUser;
+    if (!user) { setLoading(false); return; }
+    const baseline = { uid: user.uid, email: user.email, displayName: user.displayName || null };
+    try {
+      const snap = await getDoc(doc(db, 'users', user.uid));
+      if (snap.exists()) {
+        const data = snap.data();
+        let teacherName = '';
+        let fetchedClassCode = '';
+        if (data.role === 'student' && data.teacherId) {
+          try {
+            const tSnap = await getDoc(doc(db, 'users', data.teacherId));
+            if (tSnap.exists()) {
+              const t = tSnap.data();
+              teacherName = t.name || t.fullName || 'Bilinmeyen Öğretmen';
+              fetchedClassCode = t.classCode || '';
             }
-          }
-
-          setProfile({
-            ...baseline,
-            ...profileData,
-            teacherName,
-            classCode: fetchedClassCode || profileData.classCode,
-          });
-        } else {
-          setProfile(baseline);
+          } catch (tErr) { console.warn('Öğretmen bilgisi çekilemedi:', tErr.message); }
         }
-      } catch (err) {
+        setProfile({ ...baseline, ...data, teacherName, classCode: fetchedClassCode || data.classCode });
+        setGoal(data.dailyGoal ?? 20);
+        const tnp = data.teacherNotifPrefs || {};
+        setNotifPrefs({
+          assignmentSubmissions: tnp.assignmentSubmissions !== false,
+          questionSubmissions: tnp.questionSubmissions !== false,
+        });
+        setNotifEnabled(data.notificationsEnabled !== false);
+      } else {
         setProfile(baseline);
-      } finally {
-        setLoading(false);
       }
-    };
-    fetchProfile();
-  }, []);
+    } catch (_err) {
+      setProfile(baseline);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { fetchProfile(); }, []);
+
+  const handleLogout = async () => {
+    try { await signOut(auth); navigate('/'); } catch (err) { console.error('Çıkış hatası:', err); }
+  };
+
+  const onGoalClose = () => { setGoalOpen(false); fetchProfile(); };
+
+  // Öğretmen bildirim tercihi toggle (optimistic + hata geri alma)
+  const toggleNotif = async (key, value) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || notifPrefs[key] === value) return;
+    const prev = notifPrefs[key];
+    setNotifPrefs((p) => ({ ...p, [key]: value }));
+    try {
+      await updateTeacherNotifPref(uid, key, value);
+      success('Tercih kaydedildi', value ? 'Bildirim açıldı.' : 'Bildirim kapatıldı.');
+    } catch (e) {
+      console.error('Bildirim tercihi kaydedilemedi:', e);
+      setNotifPrefs((p) => ({ ...p, [key]: prev }));
+      error('Hata', 'Tercih kaydedilemedi.');
+    }
+  };
+
+  // Genel bildirim toggle (users.notificationsEnabled) — optimistic + geri alma
+  const toggleNotifEnabled = async (value) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || savingNotif || notifEnabled === value) return;
+    const prev = notifEnabled;
+    setSavingNotif(true);
+    setNotifEnabled(value);
+    try {
+      await updateDoc(doc(db, 'users', uid), { notificationsEnabled: value });
+    } catch (e) {
+      console.error('Bildirim tercihi kaydedilemedi:', e);
+      setNotifEnabled(prev);
+      error('Hata', 'Tercih kaydedilemedi.');
+    } finally {
+      setSavingNotif(false);
+    }
+  };
 
   if (loading) {
     return (
-      <div className="dashboard animate-fade-in max-w-4xl mx-auto pb-12" aria-busy="true">
-        <div className="flex flex-col gap-6">
-          <SkeletonCard lines={3} />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <SkeletonCard lines={3} />
-            <SkeletonCard lines={4} />
-          </div>
-          <SkeletonCard lines={2} />
+      <div className="dashboard settings-page animate-fade-in pb-12" aria-busy="true">
+        <div className="settings-stack">
+          <SkeletonCard lines={4} />
+          <div className="settings-grid"><SkeletonCard lines={4} /><SkeletonCard lines={4} /></div>
         </div>
       </div>
     );
@@ -93,173 +172,265 @@ export default function SettingsPage() {
   const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'KU';
   const roleLabel = profile?.role === 'teacher' ? 'Öğretmen' : 'Öğrenci';
   const isTeacher = profile?.role === 'teacher';
+  const avatarSrc = getAvatarSrc(profile?.avatar);
 
-  // Istatistikler Statistics sayfasiyla ayni kaynaktan (user_logs) gelir.
   const correct = stats.correctAnswers ?? 0;
-  const solved  = stats.totalSolved ?? 0;
-  const score   = correct * 10;
-
   const { levelData, index, progress, toNext } = getLevelInfo(correct);
   const currentLevel = index + 1;
+  const classText = profile?.studentClass ? profile.studentClass : (profile?.grade ? `${profile.grade}. Sınıf` : '—');
 
   const createdAt = profile?.createdAt
-    ? new Date(profile.createdAt).toLocaleDateString('tr-TR', { year: 'numeric', month: 'long', day: 'numeric' })
+    ? (typeof profile.createdAt === 'string'
+        ? new Date(profile.createdAt).toLocaleDateString('tr-TR', { year: 'numeric', month: 'long', day: 'numeric' })
+        : profile.createdAt?.toDate
+          ? profile.createdAt.toDate().toLocaleDateString('tr-TR', { year: 'numeric', month: 'long', day: 'numeric' })
+          : '—')
     : '—';
 
+  const heroStats = isTeacher ? [] : [
+    { icon: Zap, label: 'Puan', value: stats.totalXP ?? 0 },
+    { icon: Flame, label: 'Seri', value: `${stats.streakDays ?? 0}g` },
+    { icon: BookOpen, label: 'Çözülen', value: stats.totalSolved ?? 0 },
+    { icon: BarChart3, label: 'Başarı', value: `%${stats.successRate ?? 0}` },
+  ];
+
   return (
-    <div className="dashboard animate-fade-in max-w-4xl mx-auto pb-12">
-      <div className="flex flex-col gap-6">
+    <Motion.div
+      className="dashboard settings-page animate-fade-in pb-12"
+      variants={containerStagger}
+      initial="hidden"
+      animate="show"
+    >
+      {/* ── Hero banner ── */}
+      <Motion.section className="set-hero gradient-animated" variants={itemRise}>
+        <span className="set-hero-orb set-hero-orb--1" aria-hidden="true" />
+        <span className="set-hero-orb set-hero-orb--2" aria-hidden="true" />
 
-        {/* Profil Kartı */}
-        <div className="ds-card flex flex-col md:flex-row items-center gap-6 relative overflow-hidden">
-          <div className="absolute right-0 top-0 w-64 h-64 blur-3xl rounded-full pointer-events-none"
-            style={{ background: isTeacher ? 'rgba(99,102,241,0.06)' : `${levelData.color}08` }} />
+        <div className="set-hero-avatar-wrap">
+          {avatarSrc
+            ? <img className="set-hero-avatar" src={avatarSrc} alt={`${name} avatarı`} />
+            : <div className="set-hero-avatar set-hero-avatar--initials">{initials}</div>}
+          <button
+            type="button"
+            className="set-hero-cam"
+            onClick={() => setAvatarOpen((o) => !o)}
+            aria-label="Avatarı değiştir"
+            title="Avatarı değiştir"
+          >
+            <Camera size={15} />
+          </button>
+        </div>
 
-          <div className="relative">
-            <div className="w-24 h-24 rounded-full flex items-center justify-center text-3xl font-bold text-white shadow-lg relative animate-pulse-glow"
-              style={{ background: isTeacher ? 'linear-gradient(135deg, #6366F1, #8B5CF6)' : `linear-gradient(135deg, ${levelData.color}, ${levelData.barColor})`, animationDuration: '4s' }}>
-              {initials}
+        <div className="set-hero-info">
+          <div className="set-hero-top">
+            <h1 className="set-hero-name">{name}</h1>
+            <span className="set-hero-badge">
+              {isTeacher ? <><GraduationCap size={13} /> Öğretmen</> : <>{levelData.emoji} {levelData.name}</>}
+            </span>
+          </div>
+
+          {!isTeacher && (
+            <div className="set-hero-level">
+              <div className="set-hero-level-row">
+                <span>Seviye {currentLevel}</span>
+                <span>{toNext > 0 ? `Sonraki için ${toNext} doğru` : 'Maks seviye!'}</span>
+              </div>
+              <div className="set-hero-progress"><div className="set-hero-progress-fill" style={{ width: `${progress}%` }} /></div>
             </div>
-            <div className="absolute -bottom-2 -right-2 w-10 h-10 rounded-full border-2 flex items-center justify-center text-lg shadow-md"
-              style={{ background: '#0F172A', borderColor: isTeacher ? '#6366F1' : levelData.color }}
-              title={isTeacher ? 'Öğretmen' : levelData.name}>
-              {isTeacher ? <GraduationCap size={18} className="text-indigo-300" /> : levelData.emoji}
+          )}
+
+          {heroStats.length > 0 && (
+            <div className="set-hero-stats">
+              {heroStats.map((s) => {
+                const Icon = s.icon;
+                return (
+                  <div key={s.label} className="set-hero-chip">
+                    <Icon size={15} />
+                    <strong>{s.value}</strong>
+                    <span>{s.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {isTeacher && profile?.branch && (
+            <div className="set-hero-meta"><IdCard size={13} /> Branş: {profile.branch}</div>
+          )}
+          <div className="set-hero-meta"><CalendarDays size={13} /> Katılım: {createdAt}</div>
+        </div>
+      </Motion.section>
+
+      {/* ── Avatar seçici (açılır/kapanır) ── */}
+      <AnimatePresence initial={false}>
+        {avatarOpen && (
+          <Motion.section
+            className="ds-card set-card set-avatar-card"
+            initial={{ opacity: 0, height: 0, marginTop: -8 }}
+            animate={{ opacity: 1, height: 'auto', marginTop: 0 }}
+            exit={{ opacity: 0, height: 0, marginTop: -8 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+          >
+            <div className="set-card-head">
+              <h3 className="set-card-title"><Camera size={18} /> Avatar Seç</h3>
+              <button type="button" className="set-goal-btn" onClick={() => setAvatarOpen(false)}>Kapat</button>
+            </div>
+            <div className="set-avatar-grid">
+              {AVATARS.map((a) => {
+                const active = profile?.avatar === a.id;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={`set-avatar-opt ${active ? 'active' : ''}`}
+                    onClick={() => selectAvatar(a.id)}
+                    disabled={savingAvatar}
+                    aria-pressed={active}
+                    aria-label={`${a.label} avatarını seç`}
+                    title={a.label}
+                  >
+                    <img src={a.src} alt={a.label} loading="lazy" />
+                  </button>
+                );
+              })}
+            </div>
+          </Motion.section>
+        )}
+      </AnimatePresence>
+
+      <div className="settings-grid">
+        {/* Tercihler */}
+        <Motion.div className="ds-card set-card" variants={itemRise}>
+          <h3 className="set-card-title"><Palette size={18} /> Tercihler</h3>
+
+          <div className="set-row">
+            <div className="set-row-label">{theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}<span>Tema</span></div>
+            <div className="set-segment" role="radiogroup" aria-label="Tema seçimi">
+              <button type="button" role="radio" aria-checked={theme === 'light'} className={`set-seg-btn ${theme === 'light' ? 'active' : ''}`} onClick={() => setTheme('light')}><Sun size={14} /> Açık</button>
+              <button type="button" role="radio" aria-checked={theme === 'dark'} className={`set-seg-btn ${theme === 'dark' ? 'active' : ''}`} onClick={() => setTheme('dark')}><Moon size={14} /> Koyu</button>
             </div>
           </div>
 
-          <div className="text-center md:text-left flex-1">
-            <div className="flex flex-col md:flex-row md:items-center gap-2 mb-2">
-              <h1 className="text-3xl font-extrabold text-white capitalize">{name}</h1>
-              <span className="px-3 py-1 rounded-full text-xs font-bold text-white tracking-wide uppercase self-center md:self-auto"
-                style={isTeacher
-                  ? { background: '#6366F1', boxShadow: '0 0 15px rgba(99,102,241,0.4)' }
-                  : { background: levelData.color, boxShadow: `0 0 15px ${levelData.glow}` }}>
-                {isTeacher ? '🎓 Öğretmen' : `${levelData.emoji} ${levelData.name}`}
+          <div className="set-row">
+            <div className="set-row-label">{soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}<span>Ses Efektleri</span></div>
+            <div className="set-segment" role="radiogroup" aria-label="Ses efektleri">
+              <button type="button" role="radio" aria-checked={soundOn} className={`set-seg-btn ${soundOn ? 'active' : ''}`} onClick={() => applySound(true)}><Volume2 size={14} /> Açık</button>
+              <button type="button" role="radio" aria-checked={!soundOn} className={`set-seg-btn ${!soundOn ? 'active' : ''}`} onClick={() => applySound(false)}><VolumeX size={14} /> Kapalı</button>
+            </div>
+          </div>
+
+          {!isTeacher && (
+            <div className="set-row">
+              <div className="set-row-label"><Target size={16} /><span>Günlük Hedef</span></div>
+              <button type="button" className="set-goal-btn" onClick={() => setGoalOpen(true)}><strong>{goal}</strong> soru <Pencil size={13} /></button>
+            </div>
+          )}
+        </Motion.div>
+
+        {/* Sınıf & Okul */}
+        <Motion.div className="ds-card set-card" variants={itemRise}>
+          <h3 className="set-card-title"><School size={18} /> Sınıf & Okul</h3>
+          {!isTeacher && (
+            <div className="set-row set-row--flat">
+              <div className="set-row-label"><Link2 size={16} /><span>Sınıf Bağlantısı</span></div>
+              <span className={`set-conn ${profile?.teacherId ? 'is-on' : 'is-off'}`}>
+                {profile?.teacherId ? <><ShieldCheck size={14} /> Bağlı</> : '⚠ Bağlı değil'}
               </span>
             </div>
+          )}
+          {!isTeacher && (
+            <div className="set-info-row"><span className="set-info-k"><GraduationCap size={15} /> Öğretmen</span><span className="set-info-v">{profile?.teacherName || '—'}</span></div>
+          )}
+          <div className="set-info-row"><span className="set-info-k"><IdCard size={15} /> Sınıf Kodu</span><span className="set-info-v set-info-code">{profile?.classCode || '—'}</span></div>
+          {!isTeacher && (
+            <div className="set-info-row"><span className="set-info-k"><BookOpen size={15} /> Sınıf / Şube</span><span className="set-info-v">{classText}</span></div>
+          )}
+          {profile?.school && (
+            <div className="set-info-row"><span className="set-info-k"><School size={15} /> Okul</span><span className="set-info-v">{profile.school}</span></div>
+          )}
+        </Motion.div>
 
-            {isTeacher ? (
-              <p className="text-slate-400 text-sm mb-3 font-medium italic">Sınıfını yönet, öğrencilerinin gelişimini takip et.</p>
-            ) : (
-              <>
-                <p className="text-slate-400 text-sm mb-2 font-medium italic">{levelData.desc}</p>
-
-                {/* Progress bar */}
-                <div className="w-full max-w-xs mb-3">
-                  <div className="flex justify-between text-xs text-slate-500 mb-1">
-                    <span>Seviye {currentLevel}</span>
-                    <span>{toNext > 0 ? `Sonraki için ${toNext} doğru daha` : 'Maks seviye!'}</span>
-                  </div>
-                  <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full transition-all duration-700"
-                      style={{ width: `${progress}%`, background: levelData.barColor }} />
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div className="flex items-center gap-4 text-xs text-slate-500 font-semibold justify-center md:justify-start">
-              <span className="flex items-center gap-1.5"><GraduationCap size={14}/> {roleLabel}</span>
-              <span>•</span>
-              <span className="flex items-center gap-1.5"><CalendarDays size={14}/> Katılım: {createdAt}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Tema & Kişisel Bilgiler */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="ds-card flex flex-col gap-4">
-            <h2 className="text-lg font-bold flex items-center gap-2 mb-2">
-              <Sun size={20} className="text-amber-500 animate-spin" style={{ animationDuration: '8s' }} aria-hidden="true"/>
-              Görünüm Ayarları
-            </h2>
-            <p className="text-sm text-slate-400 mb-2">Platform arayüzünü açık veya koyu tema olarak kişiselleştirin.</p>
-            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-500/5 border border-white/5">
-              <span className="font-semibold text-sm" id="theme-label">Tema Seçimi</span>
-              <div className="flex gap-2 p-1 bg-slate-500/10 rounded-xl" role="radiogroup" aria-labelledby="theme-label">
-                <button type="button" role="radio" aria-checked={theme === 'light'} onClick={() => setTheme('light')}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all ${theme === 'light' ? 'bg-amber-500 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
-                  <Sun size={14} aria-hidden="true"/> Açık Tema
-                </button>
-                <button type="button" role="radio" aria-checked={theme === 'dark'} onClick={() => setTheme('dark')}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all ${theme === 'dark' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
-                  <Moon size={14} aria-hidden="true"/> Koyu Tema
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-500/5 border border-white/5">
-              <span className="font-semibold text-sm" id="sound-label">Ses Efektleri</span>
-              <div className="flex gap-2 p-1 bg-slate-500/10 rounded-xl" role="radiogroup" aria-labelledby="sound-label">
-                <button type="button" role="radio" aria-checked={soundOn} onClick={() => applySound(true)}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all ${soundOn ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
-                  <Volume2 size={14} aria-hidden="true"/> Açık
-                </button>
-                <button type="button" role="radio" aria-checked={!soundOn} onClick={() => applySound(false)}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all ${!soundOn ? 'bg-slate-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
-                  <VolumeX size={14} aria-hidden="true"/> Kapalı
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="ds-card flex flex-col gap-4">
-            <h2 className="text-lg font-bold flex items-center gap-2 mb-2">
-              <User size={20} className="text-indigo-400"/> Kişisel Bilgiler
-            </h2>
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between text-sm py-2 border-b border-white/5">
-                <span className="text-slate-400 font-medium">E-posta</span>
-                <span className="font-semibold text-white">{profile?.email || '—'}</span>
-              </div>
-              {!isTeacher && (
-                <div className="flex items-center justify-between text-sm py-2 border-b border-white/5">
-                  <span className="text-slate-400 font-medium">Öğretmen</span>
-                  <span className="font-semibold text-white">{profile?.teacherName || '—'}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between text-sm py-2 border-b border-white/5">
-                <span className="text-slate-400 font-medium">Rol</span>
-                <span className="font-semibold text-white">{roleLabel}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm py-2">
-                <span className="text-slate-400 font-medium">Sınıf Kodu</span>
-                <span className="font-semibold" style={{ color: '#A5B4FC' }}>
-                  {profile?.classCode || '—'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Gelişim İstatistikleri — yalnızca öğrenciler için (öğretmenler quiz çözmez) */}
+        {/* Sınıflarım — çoklu sınıf üyeliği (öğrenci) */}
         {!isTeacher && (
-          <div className="ds-card flex flex-col gap-6">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <Trophy size={20} className="text-yellow-500"/> Gelişim İstatistikleri
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="p-4 rounded-xl bg-slate-500/5 border border-white/5 flex flex-col items-center text-center">
-                <span className="text-3xl font-extrabold text-indigo-400 mb-1">{solved}</span>
-                <span className="text-xs text-slate-400 font-medium">Toplam Soru</span>
-              </div>
-              <div className="p-4 rounded-xl bg-slate-500/5 border border-white/5 flex flex-col items-center text-center">
-                <span className="text-3xl font-extrabold text-emerald-400 mb-1">{correct}</span>
-                <span className="text-xs text-slate-400 font-medium">Doğru Cevap</span>
-              </div>
-              <div className="p-4 rounded-xl bg-slate-500/5 border border-white/5 flex flex-col items-center text-center">
-                <span className="text-3xl font-extrabold text-amber-400 mb-1">{score}</span>
-                <span className="text-xs text-slate-400 font-medium">Toplam Puan</span>
-              </div>
-              <div className="p-4 rounded-xl bg-slate-500/5 border border-white/5 flex flex-col items-center text-center">
-                <span className="text-3xl font-extrabold mb-1" style={{ color: levelData.barColor }}>{currentLevel}</span>
-                <span className="text-xs text-slate-400 font-medium">{levelData.emoji} {levelData.name}</span>
-              </div>
-            </div>
-          </div>
+          <Motion.div className="ds-card set-card" variants={itemRise}>
+            <ClassManager />
+          </Motion.div>
         )}
 
+        {/* Hesap & AI */}
+        <Motion.div className="ds-card set-card" variants={itemRise}>
+          <h3 className="set-card-title"><User size={18} /> Hesap</h3>
+          <div className="set-info-row"><span className="set-info-k"><Mail size={15} /> E-posta</span><span className="set-info-v">{profile?.email || '—'}</span></div>
+          <div className="set-info-row"><span className="set-info-k"><User size={15} /> Rol</span><span className="set-info-v">{roleLabel}</span></div>
+          {!isTeacher && (
+            <div className="set-info-row"><span className="set-info-k"><Sparkles size={15} /> AI Etkileşim</span><span className="set-info-v">{profile?.totalChatMessages ?? 0}</span></div>
+          )}
+          <button type="button" className="set-logout" onClick={handleLogout}><LogOut size={16} /> Çıkış Yap</button>
+          <button
+            type="button"
+            className="w-full mt-2 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-sm text-red-400 border border-red-500/30 bg-red-500/5 hover:bg-red-500/15 transition-colors"
+            onClick={() => setDeleteModalOpen(true)}
+          >
+            <Trash2 size={15} /> Hesabı Sil
+          </button>
+        </Motion.div>
+
+        {/* Güvenlik (tüm kullanıcılar) */}
+        <Motion.div className="ds-card set-card" variants={itemRise}>
+          <h3 className="set-card-title"><Lock size={18} /> Güvenlik</h3>
+          <button type="button" className="set-goal-btn !w-full !justify-between" onClick={() => setPwdModalOpen(true)}>
+            <span className="flex items-center gap-1.5"><KeyRound size={14} /> Şifre Değiştir</span>
+            <ArrowRight size={14} />
+          </button>
+        </Motion.div>
+
+        {/* Bildirimler (genel — tüm kullanıcılar) */}
+        <Motion.div className="ds-card set-card" variants={itemRise}>
+          <h3 className="set-card-title"><Bell size={18} /> Bildirimler</h3>
+          <div className="set-row">
+            <div className="set-row-label"><Bell size={16} /><span>Bildirimleri Al</span></div>
+            <div className="set-segment" role="radiogroup" aria-label="Genel bildirimler">
+              <button type="button" role="radio" aria-checked={notifEnabled} disabled={savingNotif} className={`set-seg-btn ${notifEnabled ? 'active' : ''}`} onClick={() => toggleNotifEnabled(true)}>Açık</button>
+              <button type="button" role="radio" aria-checked={!notifEnabled} disabled={savingNotif} className={`set-seg-btn ${!notifEnabled ? 'active' : ''}`} onClick={() => toggleNotifEnabled(false)}>Kapalı</button>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1">Bildirim teslimi yakında; tercihin şimdiden kaydedilir.</p>
+        </Motion.div>
+
+        {/* Öğretmen ayarları (yalnız öğretmen) */}
+        {isTeacher && (
+          <Motion.div className="ds-card set-card" variants={itemRise}>
+            <h3 className="set-card-title"><Bell size={18} /> Öğretmen Bildirimleri</h3>
+
+            <div className="set-row">
+              <div className="set-row-label"><ClipboardCheck size={16} /><span>Ödev Gönderimleri</span></div>
+              <div className="set-segment" role="radiogroup" aria-label="Ödev gönderim bildirimleri">
+                <button type="button" role="radio" aria-checked={notifPrefs.assignmentSubmissions} className={`set-seg-btn ${notifPrefs.assignmentSubmissions ? 'active' : ''}`} onClick={() => toggleNotif('assignmentSubmissions', true)}>Açık</button>
+                <button type="button" role="radio" aria-checked={!notifPrefs.assignmentSubmissions} className={`set-seg-btn ${!notifPrefs.assignmentSubmissions ? 'active' : ''}`} onClick={() => toggleNotif('assignmentSubmissions', false)}>Kapalı</button>
+              </div>
+            </div>
+
+            <div className="set-row">
+              <div className="set-row-label"><FilePlus2 size={16} /><span>Soru Gönderimleri</span></div>
+              <div className="set-segment" role="radiogroup" aria-label="Soru gönderim bildirimleri">
+                <button type="button" role="radio" aria-checked={notifPrefs.questionSubmissions} className={`set-seg-btn ${notifPrefs.questionSubmissions ? 'active' : ''}`} onClick={() => toggleNotif('questionSubmissions', true)}>Açık</button>
+                <button type="button" role="radio" aria-checked={!notifPrefs.questionSubmissions} className={`set-seg-btn ${!notifPrefs.questionSubmissions ? 'active' : ''}`} onClick={() => toggleNotif('questionSubmissions', false)}>Kapalı</button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500 mt-1">Bildirim teslimi yakında; tercihlerin şimdiden kaydedilir.</p>
+
+            <button type="button" className="set-goal-btn !w-full !justify-between mt-1" onClick={() => navigate('/teacher/profile')}>
+              <span className="flex items-center gap-1.5"><Pencil size={13} /> Profili Düzenle (bio · okul · branş)</span>
+              <ArrowRight size={14} />
+            </button>
+          </Motion.div>
+        )}
       </div>
-    </div>
+
+      <DailyGoalModal isOpen={goalOpen} onClose={onGoalClose} currentGoal={goal} />
+      <ChangePasswordModal isOpen={pwdModalOpen} onClose={() => setPwdModalOpen(false)} />
+      <DeleteAccountModal isOpen={deleteModalOpen} onClose={() => setDeleteModalOpen(false)} />
+    </Motion.div>
   );
 }

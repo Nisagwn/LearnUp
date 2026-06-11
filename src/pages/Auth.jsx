@@ -7,7 +7,7 @@ import {
 } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import {
-  BrainCircuit, ArrowLeft, GraduationCap, Briefcase, Sparkles, LogIn, UserPlus
+  ArrowLeft, GraduationCap, Briefcase, Sparkles, LogIn, UserPlus
 } from 'lucide-react';
 import { useToast } from '../components/ToastProvider';
 import './Auth.css';
@@ -96,11 +96,7 @@ const Auth = () => {
 
         {/* Logo & Header */}
         <div className="auth-header">
-          <div className="auth-logo-ring">
-            <div className="auth-logo-icon">
-              <BrainCircuit size={26} className="text-white" />
-            </div>
-          </div>
+          <img src="/favicon.png" className="auth-logo-img" alt="LearnUp" />
 
           <p className="auth-brand">Learn<span className="auth-brand-accent">Up</span></p>
 

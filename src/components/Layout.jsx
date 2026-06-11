@@ -1,38 +1,33 @@
 import React from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion as Motion } from 'framer-motion';
-import Sidebar from './Sidebar';
+import TopNav from './TopNav';
 import FloatingAI from './FloatingAI';
+import { pageTransition } from '../utils/motion';
 import './Layout.css';
-
-const pageVariants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: 0.22, ease: 'easeOut' } },
-  exit:    { opacity: 0, transition: { duration: 0.15, ease: 'easeIn' } },
-};
 
 export default function Layout({ userData }) {
   const location = useLocation();
 
   return (
     <div className="app-layout">
-      <Sidebar userData={userData} />
-      <div className="main-wrapper">
-        <main className="content-area">
-          <AnimatePresence mode="wait" initial={false}>
-            <Motion.div
-              key={location.pathname}
-              variants={pageVariants}
-              initial="initial"
-              animate="animate"
-              exit="exit"
-              className="page-scrollable"
-            >
+      <TopNav userData={userData} />
+      <main className="content-area">
+        <AnimatePresence mode="wait" initial={false}>
+          <Motion.div
+            key={location.pathname}
+            variants={pageTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="page-scrollable"
+          >
+            <div className="app-container">
               <Outlet />
-            </Motion.div>
-          </AnimatePresence>
-        </main>
-      </div>
+            </div>
+          </Motion.div>
+        </AnimatePresence>
+      </main>
       <FloatingAI />
     </div>
   );

@@ -1,15 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Calculator, Atom, FlaskConical, Dna, Library, Globe, Heart, Lightbulb, Search, GraduationCap, Play, SearchX } from 'lucide-react';
+import { Calculator, Atom, FlaskConical, Dna, Library, Globe, Heart, Lightbulb, Search, GraduationCap, Play, SearchX, FileText, Loader2 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { SkeletonCard } from '../components/ui/Skeleton';
 import EmptyState from '../components/ui/EmptyState';
 import ErrorState from '../components/ui/ErrorState';
+import { useToast } from '../components/ToastProvider';
+import { startAiQuiz } from '../services/aiService';
+import TodayBriefCard from '../components/dashboard/TodayBriefCard';
+import LearnFeed from '../components/dashboard/LearnFeed';
 
 export default function LessonsPage() {
   const navigate = useNavigate();
+  const { error: toastError } = useToast();
   const [searchParams] = useSearchParams();
+  const [mockBusy, setMockBusy] = useState(null); // üretimi süren dersin adı
   const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -56,7 +62,7 @@ export default function LessonsPage() {
   const grade = userData?.grade || '9';
 
   const subjects = [
-    { name: 'Matematik', icon: Calculator, color: 'text-indigo-400', bg: 'bg-indigo-500/10', border: 'border-indigo-500/20', glow: 'shadow-[0_0_20px_rgba(99,102,241,0.15)]', desc: 'Sayılar, denklemler ve problem çözme becerileri.' },
+    { name: 'Matematik', icon: Calculator, color: 'text-lime-600', bg: 'bg-lime-500/10', border: 'border-lime-500/20', glow: 'shadow-[0_0_20px_rgba(132,204,22,0.15)]', desc: 'Sayılar, denklemler ve problem çözme becerileri.' },
     { name: 'Fizik', icon: Atom, color: 'text-sky-400', bg: 'bg-sky-500/10', border: 'border-sky-500/20', glow: 'shadow-[0_0_20px_rgba(56,189,248,0.15)]', desc: 'Evrenin temel yasaları, kuvvet ve enerji.' },
     { name: 'Kimya', icon: FlaskConical, color: 'text-teal-400', bg: 'bg-teal-500/10', border: 'border-teal-500/20', glow: 'shadow-[0_0_20px_rgba(20,184,166,0.15)]', desc: 'Maddenin yapısı, reaksiyonlar ve elementler.' },
     { name: 'Biyoloji', icon: Dna, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20', glow: 'shadow-[0_0_20px_rgba(16,185,129,0.15)]', desc: 'Canlıların dünyası, hücreler ve ekosistem.' },
@@ -72,6 +78,19 @@ export default function LessonsPage() {
 
   const handleStartQuiz = (subjectName) => {
     navigate(`/student/quiz?subject=${encodeURIComponent(subjectName)}`);
+  };
+
+  // Mock sınav: 10 zor soruluk kapalı efemeral tur (havuza yazılmaz, source 'quiz').
+  const handleMockExam = async (subjectName) => {
+    if (mockBusy) return;
+    setMockBusy(subjectName);
+    try {
+      await startAiQuiz({ topic: subjectName, subject: subjectName, count: 10, difficulty: 'hard', source: 'quiz', grade }, navigate);
+    } catch (e) {
+      toastError('Mock sınav başlatılamadı', e.message || 'Soru üretilemedi.');
+    } finally {
+      setMockBusy(null);
+    }
   };
 
   if (loading) {
@@ -102,10 +121,10 @@ export default function LessonsPage() {
   return (
     <div className="p-6 max-w-6xl mx-auto animate-fade-in">
       {/* Üst Karşılama Alanı */}
-      <div className="ds-card p-6 border-l-4 border-l-indigo-500 bg-gradient-to-r from-indigo-950/20 to-transparent rounded-2xl mb-8 flex justify-between items-center gap-4 flex-wrap">
+      <div className="ds-card p-6 border-l-4 border-l-lime-500 bg-gradient-to-r from-lime-900/20 to-transparent rounded-2xl mb-8 flex justify-between items-center gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-extrabold text-white flex items-center gap-2 mb-1.5">
-            <GraduationCap className="text-indigo-400" size={28} />
+            <GraduationCap className="text-lime-600" size={28} />
             Akıllı Ders Havuzu
           </h1>
           <p className="text-sm text-slate-400">
@@ -123,10 +142,14 @@ export default function LessonsPage() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Ders ara..."
-            className="w-full pl-10 pr-4 py-2 bg-slate-500/5 hover:bg-slate-500/10 border border-white/5 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm"
+            className="w-full pl-10 pr-4 py-2 bg-slate-500/5 hover:bg-slate-500/10 border border-white/5 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-lime-500 transition-all text-sm"
           />
         </div>
       </div>
+
+      {/* Günün özeti + akıllı öneri feed'i (statik ders kartlarının ÜSTÜNDE) */}
+      <TodayBriefCard />
+      <LearnFeed />
 
       {/* Ders Kartları Izgarası */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -153,10 +176,19 @@ export default function LessonsPage() {
 
                 <button
                   onClick={() => handleStartQuiz(sub.name)}
-                  className="w-full py-2.5 bg-indigo-600/10 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-indigo-500/20 group-hover:border-transparent group-hover:shadow-lg group-hover:shadow-indigo-600/30"
+                  className="w-full py-2.5 bg-lime-600/10 hover:bg-lime-600 text-lime-700 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-lime-500/20 group-hover:border-transparent group-hover:shadow-lg group-hover:shadow-lime-600/30"
                 >
                   <Play size={12} fill="currentColor" />
                   Teste Başla
+                </button>
+                <button
+                  onClick={() => handleMockExam(sub.name)}
+                  disabled={mockBusy === sub.name}
+                  className="w-full mt-2 py-2 bg-white/5 hover:bg-white/10 text-slate-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-white/10 disabled:opacity-60"
+                >
+                  {mockBusy === sub.name
+                    ? <><Loader2 size={12} className="animate-spin" /> Hazırlanıyor…</>
+                    : <><FileText size={12} /> Mock Sınav (10 zor)</>}
                 </button>
               </div>
             );

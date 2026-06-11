@@ -9,7 +9,7 @@ export interface AILoggerOptions<T> {
   userId: string;
   /** A unique identifier for the specific request, job, or prompt */
   requestId: string; 
-  /** The async function containing the Gemini API call */
+  /** The async function containing the AI API call */
   executeFn: () => Promise<T>;
 }
 

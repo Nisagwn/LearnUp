@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Hexagon, Target, BarChart as BarChartIcon, PieChart as PieChartIcon, Trophy, Users, BookOpen } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Hexagon, Target, BarChart as BarChartIcon, PieChart as PieChartIcon, Trophy, Users, BookOpen, School } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, PieChart as RechartsPieChart, Pie, Cell, BarChart as RechartsBarChart, Bar, Legend } from 'recharts';
 import { useUserStats } from '../contexts/UserStatsContext';
+import { getStudentClasses, getTeacherInfo, computeClassRanking } from '../services/studentClassesApi';
 import { getLevelInfo } from '../utils/levelSystem';
 import { getRankStyle, rankMedal } from '../utils/rankStyle';
 import useChartTheme, { tooltipStyle } from '../hooks/useChartTheme';
@@ -11,9 +12,55 @@ import Spinner from '../components/ui/Spinner';
 import './Statistics.css';
 
 export default function Statistics() {
-  const { stats, masteryScores, weeklyData, monthlyData, classRanking, currentUser, loading } = useUserStats();
+  const { stats, masteryScores, weeklyData, monthlyData, currentUser, userProfile, loading } = useUserStats();
   const [viewMode, setViewMode] = useState('monthly');
   const [showAllRanking, setShowAllRanking] = useState(false);
+
+  // ── Sınıf sıralaması (izole): seçilen sınıfı yerel hesapla, AKTİF sınıfı DEĞİŞTİRME ──
+  const uid = currentUser?.uid;
+  const activeTeacherId = userProfile?.teacherId || null;
+  const joinedClasses = useMemo(() => getStudentClasses(userProfile || {}), [userProfile]);
+  const [selectedTeacherId, setSelectedTeacherId] = useState(null);
+  const selectedClassId = selectedTeacherId || activeTeacherId; // varsayılan = aktif sınıf
+  const [teacherInfo, setTeacherInfo] = useState({}); // { teacherId: { name, branch } }
+  const [ranking, setRanking] = useState({ rank: null, total: null, list: [], loading: true });
+
+  // Sınıf etiketleri için öğretmen branş/ad bilgisi.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const ids = joinedClasses.map((c) => c.teacherId).filter(Boolean);
+      if (ids.length === 0) { if (!cancelled) setTeacherInfo({}); return; }
+      const entries = await Promise.all(ids.map(async (tid) => [tid, await getTeacherInfo(tid)]));
+      if (!cancelled) setTeacherInfo(Object.fromEntries(entries));
+    })();
+    return () => { cancelled = true; };
+  }, [joinedClasses]);
+
+  // Seçilen sınıfın sıralamasını yerel hesapla (aktif sınıfı değiştirmeden).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!uid || !selectedClassId) {
+        if (!cancelled) setRanking({ rank: null, total: null, list: [], loading: false });
+        return;
+      }
+      setRanking((p) => ({ ...p, loading: true }));
+      const r = await computeClassRanking(uid, selectedClassId);
+      if (!cancelled) setRanking({ ...r, loading: false });
+    })();
+    return () => { cancelled = true; };
+  }, [uid, selectedClassId]);
+
+  const classLabel = (c) => {
+    const ti = teacherInfo[c.teacherId] || {};
+    const base = ti.branch || ti.name || c.teacherName || 'Sınıf';
+    return `${base} sınıfı`;
+  };
+  const selectedLabel = (() => {
+    const c = joinedClasses.find((x) => x.teacherId === selectedClassId);
+    return c ? classLabel(c) : null;
+  })();
   const chart = useChartTheme();
   const COLORS = [chart.c3, chart.c4, chart.c5];
 
@@ -24,6 +71,7 @@ export default function Statistics() {
   ];
 
   const subjectStats = Object.keys(masteryScores || {})
+    .filter(subject => subject !== 'Diğer')
     .map(subject => ({
       name: subject,
       percent: masteryScores[subject]?.score || 0,
@@ -34,7 +82,7 @@ export default function Statistics() {
   const { levelData, index, progress, toNext } = getLevelInfo(stats.correctAnswers);
   const currentLevel = index + 1;
 
-  const rankList = classRanking.list || [];
+  const rankList = ranking.list || [];
   const displayList = showAllRanking ? rankList : rankList.slice(0, 5);
 
   if (loading) {
@@ -64,7 +112,7 @@ export default function Statistics() {
       {/* Üst kartlar */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-5 mb-6">
         <div className="ds-card flex items-center gap-4 p-4">
-          <div className="w-11 h-11 rounded-xl bg-[#534AB7]/10 flex items-center justify-center text-[#534AB7] border border-[#534AB7]/20">
+          <div className="w-11 h-11 rounded-xl bg-[#4D7C0F]/10 flex items-center justify-center text-[#4D7C0F] border border-[#4D7C0F]/20">
             <Hexagon size={22} />
           </div>
           <div>
@@ -139,18 +187,18 @@ export default function Statistics() {
           <div className="ds-card p-5 h-[420px]">
             <div className="flex justify-between items-center mb-4">
               <div className="flex items-center gap-2">
-                <BarChartIcon size={18} className="text-[#534AB7]" />
+                <BarChartIcon size={18} className="text-[#4D7C0F]" />
                 <h3 className="text-sm font-bold text-white">
                   {viewMode === 'monthly' ? 'Aylık Doğru Oranı Trendi' : 'Haftalık Çözüm Aktivitesi'}
                 </h3>
               </div>
               <div className="flex gap-1 bg-slate-500/10 p-1 rounded-lg border border-white/5">
                 <button type="button" onClick={() => setViewMode('weekly')}
-                  className={`px-3 py-1 rounded text-[11px] font-bold transition-all ${viewMode==='weekly' ? 'bg-[#534AB7] text-white' : 'text-slate-400 hover:text-white'}`}>
+                  className={`px-3 py-1 rounded text-[11px] font-bold transition-all ${viewMode==='weekly' ? 'bg-[#4D7C0F] text-white' : 'text-slate-400 hover:text-white'}`}>
                   Hafta
                 </button>
                 <button type="button" onClick={() => setViewMode('monthly')}
-                  className={`px-3 py-1 rounded text-[11px] font-bold transition-all ${viewMode==='monthly' ? 'bg-[#534AB7] text-white' : 'text-slate-400 hover:text-white'}`}>
+                  className={`px-3 py-1 rounded text-[11px] font-bold transition-all ${viewMode==='monthly' ? 'bg-[#4D7C0F] text-white' : 'text-slate-400 hover:text-white'}`}>
                   Ay
                 </button>
               </div>
@@ -196,7 +244,7 @@ export default function Statistics() {
           {/* Pasta grafik */}
           <div className="ds-card p-4">
             <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-4 flex items-center gap-1.5">
-              <PieChartIcon size={14} className="text-[#534AB7]" />
+              <PieChartIcon size={14} className="text-[#4D7C0F]" />
               Cevap Dağılımı
             </h3>
             <div className="grid grid-cols-2 items-center gap-2">
@@ -253,13 +301,13 @@ export default function Statistics() {
                 <EmptyState
                   icon={BookOpen}
                   title="Ders verisi yok"
-                  description="Quiz çözdükçe ders bazlı ustalık verilerin burada birikecek."
+                  description="Test çözdükçe ders bazlı ustalık verilerin burada birikecek."
                 />
               ) : (
                 subjectStats.map(s => (
                   <div key={s.name} className="flex flex-col gap-1">
                     <div className="flex justify-between text-[11px] font-semibold">
-                      <span className="text-slate-400">{s.name} ({s.solved} soru)</span>
+                      <span className="text-slate-400">{s.name}</span>
                       <span className="text-white">%{s.percent}</span>
                     </div>
                     <div className="w-full h-1.5 bg-slate-500/10 rounded-full overflow-hidden">
@@ -281,49 +329,74 @@ export default function Statistics() {
                 <Trophy size={16} className="text-amber-400" />
                 Sınıf Sıralaması
               </h4>
-              {classRanking.total != null && (
+              {ranking.total != null && (
                 <span className="text-xs text-slate-500 flex items-center gap-1">
-                  <Users size={12} /> {classRanking.total} öğrenci
+                  <Users size={12} /> {ranking.total} öğrenci
                 </span>
               )}
             </div>
 
+            {/* Sınıf seçici: çok sınıfta chip, tek sınıfta etiket (aktif sınıfı DEĞİŞTİRMEZ) */}
+            {joinedClasses.length > 1 ? (
+              <div className="flex flex-wrap gap-2 mb-4">
+                {joinedClasses.map((c) => {
+                  const isSel = c.teacherId === selectedClassId;
+                  return (
+                    <button
+                      key={c.teacherId}
+                      type="button"
+                      onClick={() => setSelectedTeacherId(c.teacherId)}
+                      className={`stat-class-chip${isSel ? ' is-active' : ''}`}
+                      title={isSel ? 'Seçili sınıf' : 'Bu sınıfın sıralamasını gör'}
+                    >
+                      <School size={13} aria-hidden="true" />
+                      <span className="stat-class-chip__text">{classLabel(c)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : selectedLabel ? (
+              <div className="flex items-center gap-1.5 mb-4 text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                <School size={13} aria-hidden="true" /> {selectedLabel}
+              </div>
+            ) : null}
+
             {/* Kendi sıran — öne çıkar */}
-            {classRanking.rank != null && (
+            {ranking.rank != null && (
               <div className="flex items-center gap-3 p-3 rounded-xl mb-4"
                 style={{
-                  background: 'rgba(99,102,241,0.1)',
-                  border: '1px solid rgba(99,102,241,0.3)',
+                  background: 'var(--accent-primary-soft)',
+                  border: '1px solid var(--border-accent)',
                 }}>
-                <div className="text-2xl font-extrabold" style={{ color: '#A5B4FC', minWidth: 32, textAlign: 'center' }}>
-                  {classRanking.rank}
+                <div className="text-2xl font-extrabold" style={{ color: 'var(--accent-primary-hover)', minWidth: 32, textAlign: 'center' }}>
+                  {ranking.rank}
                 </div>
                 <div>
                   <div className="text-xs font-bold text-white">Senin sıran</div>
-                  <div className="text-xs text-slate-400">{classRanking.total} öğrenci arasında</div>
+                  <div className="text-xs text-slate-400">{ranking.total} öğrenci arasında</div>
                 </div>
                 <div className="ml-auto text-lg" aria-hidden="true">
-                  {rankMedal(classRanking.rank)}
+                  {rankMedal(ranking.rank)}
                 </div>
               </div>
             )}
 
             {/* Yükleniyor */}
-            {classRanking.loading && (
+            {ranking.loading && (
               <div className="flex items-center justify-center py-6">
-                <Spinner size="sm" label="Sıralama yükleniyor" />
+                <Spinner size="sm" label="Sıralama hesaplanıyor" />
               </div>
             )}
 
-            {/* Sınıf yoksa */}
-            {!classRanking.loading && classRanking.total === null && (
+            {/* Sınıf yoksa / boş */}
+            {!ranking.loading && (ranking.total === null || ranking.total === 0) && (
               <div className="text-xs text-slate-500 text-center py-4">
-                Bir sınıfa bağlı değilsin.
+                {joinedClasses.length === 0 ? 'Bir sınıfa bağlı değilsin.' : 'Bu sınıfta henüz sıralama yok.'}
               </div>
             )}
 
             {/* Liste */}
-            {!classRanking.loading && rankList.length > 0 && (
+            {!ranking.loading && rankList.length > 0 && (
               <div className="flex flex-col gap-2">
                 {displayList.map((student, i) => {
                   const rank = i + 1;
@@ -333,8 +406,8 @@ export default function Statistics() {
                     <div key={student.uid}
                       className="flex items-center gap-3 px-3 py-2 rounded-lg transition-all"
                       style={{
-                        background: isMe ? 'rgba(99,102,241,0.08)' : style.bg,
-                        border: `1px solid ${isMe ? 'rgba(99,102,241,0.25)' : style.border}`,
+                        background: isMe ? 'var(--accent-primary-soft)' : style.bg,
+                        border: `1px solid ${isMe ? 'var(--border-accent)' : style.border}`,
                       }}>
                       {/* Sıra numarası / madalya */}
                       <div className="text-sm font-bold" style={{ minWidth: 24, textAlign: 'center', color: style.color }}>
@@ -342,7 +415,7 @@ export default function Statistics() {
                       </div>
                       {/* İsim */}
                       <div className="flex-1 min-w-0">
-                        <div className="text-xs font-semibold truncate" style={{ color: isMe ? '#A5B4FC' : '#CBD5E1' }}>
+                        <div className="text-xs font-semibold truncate" style={{ color: isMe ? 'var(--accent-primary-hover)' : 'var(--text-secondary)' }}>
                           {student.name}{isMe && ' (Sen)'}
                         </div>
                         <div className="text-[10px] text-slate-500">{student.total} soru · {student.correct} doğru</div>
@@ -359,7 +432,7 @@ export default function Statistics() {
                   <button
                     type="button"
                     onClick={() => setShowAllRanking(v => !v)}
-                    className="text-xs text-indigo-400 hover:text-indigo-300 text-center mt-1 transition-colors"
+                    className="text-xs text-lime-600 hover:text-lime-700 text-center mt-1 transition-colors"
                   >
                     {showAllRanking ? 'Daha az göster ↑' : `+${rankList.length - 5} öğrenci daha göster ↓`}
                   </button>

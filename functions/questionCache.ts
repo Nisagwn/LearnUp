@@ -14,13 +14,13 @@ export interface QuestionData {
  * Requirements met:
  * - Cache generated questions based on (level + topic).
  * - If same request comes within 5 minutes, return cached result.
- * - Otherwise call Gemini API (via the provided callback).
+ * - Otherwise call the AI API (via the provided callback).
  * - Store timestamp with cached data.
  * - Use TypeScript.
  *
  * @param topic - The topic of the question.
  * @param level - The student's level.
- * @param generateFn - A callback function that calls the Gemini API.
+ * @param generateFn - A callback function that calls the AI API.
  * @param db - The Firestore database instance. Defaults to admin.firestore().
  * @returns The generated or cached question.
  */
@@ -53,7 +53,7 @@ export const getCachedQuestion = async (
 
   console.log(`[Cache Miss] Generating new question for ${level} - ${topic}`);
   
-  // 2. Cache missed or expired, call Gemini API
+  // 2. Cache missed or expired, call the AI API
   const newQuestion = await generateFn();
 
   // 3. Store the new question and timestamp back into Firestore

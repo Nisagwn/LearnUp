@@ -54,7 +54,7 @@ export default function DailyGoalCard() {
       <div className="mt-4">
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-semibold text-slate-300">Rozetlerim</span>
-          <Link to="/student/badges" className="text-xs text-indigo-300 hover:text-indigo-200 font-semibold">Tümünü Gör</Link>
+          <Link to="/student/badges" className="text-xs text-lime-700 hover:text-lime-700 font-semibold">Tümünü Gör</Link>
         </div>
         <BadgeGrid catalog={catalog} earnedIds={earnedIds} limit={4} />
       </div>

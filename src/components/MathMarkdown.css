@@ -17,8 +17,13 @@
   margin-top: 0.5rem;
 }
 
-/* KaTeX formülleri: turkuaz-beyaz, yumuşak neon parıltı */
+/* KaTeX formülleri — açık temada okunur koyu, çevre metinle uyumlu.
+   (Eski koyu-tema cyan+glow açık zeminde okunmuyordu.) */
 .math-content .katex {
+  color: inherit;
+}
+/* Koyu temada: turkuaz neon parıltı geri gelir */
+:root[data-theme='dark'] .math-content .katex {
   color: #A5F3FC;
   text-shadow: 0 0 10px rgba(103, 232, 249, 0.4);
 }

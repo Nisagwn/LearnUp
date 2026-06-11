@@ -6,6 +6,12 @@ export const toDate = (d) => (d?.toDate ? d.toDate() : (d ? new Date(d) : null))
 /** Bir tarihi tr-TR kısa biçiminde döndürür (yoksa boş string). */
 export const formatDate = (d) => toDate(d)?.toLocaleDateString('tr-TR') || '';
 
+/** Yerel bugün tarihini 'YYYY-MM-DD' biçiminde döndürür (backend todayISO ile aynı). */
+export const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 /**
  * Bir ödev/son teslim tarihi için kullanıcıya gösterilecek etiket + renk sınıfı üretir.
  * @returns {{ text: string, cls: string }}

@@ -16,11 +16,16 @@ import Quiz from './pages/Quiz';
 import SettingsPage from './pages/SettingsPage';
 import LessonsPage from './pages/LessonsPage';
 import AssignmentsList from './pages/AssignmentsList';
+import AssignmentSolve from './pages/AssignmentSolve';
 import WrongAnswers from './pages/WrongAnswers';
 import BadgesPage from './pages/BadgesPage';
+import DailyQuestsPage from './pages/DailyQuestsPage';
+import TargetedAssignments from './pages/TargetedAssignments';
+import TargetedSolve from './pages/TargetedSolve';
 import LeaguePage from './pages/LeaguePage';
 import BookmarksList from './pages/BookmarksList';
 import NotesPage from './pages/NotesPage';
+import GardenScreen from './features/garden/GardenScreen';
 import Loading from './components/Loading';
 import 'katex/dist/katex.min.css';
 import './index.css';
@@ -46,7 +51,7 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem('theme') || 'dark';
+    const savedTheme = localStorage.getItem('theme') || 'light';
     document.documentElement.setAttribute('data-theme', savedTheme);
   }, []);
 
@@ -134,6 +139,24 @@ function App() {
                 </ProtectedRoute>
               } />
 
+              <Route path="student/assignments/:id" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <AssignmentSolve />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/targeted" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <TargetedAssignments />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/targeted/:id" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <TargetedSolve />
+                </ProtectedRoute>
+              } />
+
               <Route path="student/wrong-answers" element={
                 <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
                   <WrongAnswers />
@@ -143,6 +166,12 @@ function App() {
               <Route path="student/badges" element={
                 <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
                   <BadgesPage />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/daily-quests" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <DailyQuestsPage />
                 </ProtectedRoute>
               } />
 
@@ -161,6 +190,12 @@ function App() {
               <Route path="student/notes" element={
                 <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
                   <NotesPage />
+                </ProtectedRoute>
+              } />
+
+              <Route path="student/garden" element={
+                <ProtectedRoute user={user} userData={userData} allowedRoles={['student']}>
+                  <GardenScreen />
                 </ProtectedRoute>
               } />
 

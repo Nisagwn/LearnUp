@@ -1,46 +1,46 @@
 .app-layout {
   display: flex;
-  /* position:fixed + inset:0 -> .app-layout her zaman tam viewport olur;
-     html/body/#root yukseklik zincirine bagimli kalmaz, altta siyah bant kalmaz. */
+  flex-direction: column;
   position: fixed;
   inset: 0;
   background-color: var(--bg-main);
-  /* clip -> scroll kapsayicisi olusturmaz; stray scrollIntoView bile
-     bu kabugu kaydiramaz, icerik yukari kaymaz. */
   overflow: clip;
 }
 
 .app-layout::before {
   content: "";
   position: absolute;
-  top: -10vw; left: -10vw;
+  top: -8vw; left: -8vw;
   width: 40vw; height: 40vw;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.15) 0%, transparent 70%);
-  filter: blur(80px);
+  background: radial-gradient(circle, rgba(132, 204, 22, 0.22) 0%, transparent 70%);
+  filter: blur(100px);
   z-index: 0;
   pointer-events: none;
+  animation: drift 26s ease-in-out infinite;
 }
 
 .app-layout::after {
   content: "";
   position: absolute;
-  bottom: -10vw; right: -10vw;
-  width: 30vw; height: 30vw;
+  bottom: -12vw; right: -8vw;
+  width: 38vw; height: 38vw;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.1) 0%, transparent 70%);
-  filter: blur(80px);
+  background: radial-gradient(circle, rgba(232, 163, 61, 0.16) 0%, transparent 70%);
+  filter: blur(100px);
   z-index: 0;
   pointer-events: none;
+  animation: drift 32s ease-in-out infinite reverse;
 }
 
-.main-wrapper {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  z-index: 1;
-  overflow: hidden;
+:root[data-theme='dark'] .app-layout::before {
+  background: radial-gradient(circle, rgba(132, 204, 22, 0.14) 0%, transparent 70%);
+  filter: blur(80px);
+}
+
+:root[data-theme='dark'] .app-layout::after {
+  background: radial-gradient(circle, rgba(146, 112, 78, 0.12) 0%, transparent 70%);
+  filter: blur(80px);
 }
 
 .content-area {
@@ -49,17 +49,9 @@
   display: flex;
   flex-direction: column;
   position: relative;
+  z-index: 1;
   overflow: hidden;
-  padding: 0.875rem 1.25rem;
-}
-
-@media (max-width: 1024px) {
-  .content-area { padding: 0.75rem 1rem; }
-}
-
-@media (max-width: 640px) {
-  .content-area { padding: 0.5rem 0.75rem; }
-  .app-layout { flex-direction: column; }
+  padding: 0;
 }
 
 .page-scrollable {
@@ -68,9 +60,31 @@
   min-height: 0;
   box-sizing: border-box;
   overflow-y: auto;
-  /* Scrollbar yeri her zaman ayrilir: kisa/uzun sayfa gecisinde
-     (orn. chatbot -> dashboard) icerik yana kaymaz. */
   scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
+}
+
+/* Ortalanmış, odaklı içerik konteyneri */
+.app-container {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 1.25rem clamp(1.25rem, 3vw, 2.25rem) 2.5rem;
+  box-sizing: border-box;
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 900px) {
+  .app-container { padding: 1rem 1.1rem 2rem; }
+}
+
+@media (max-width: 640px) {
+  .app-container { padding: 0.85rem 0.85rem 1.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-layout::before,
+  .app-layout::after { animation: none; }
 }

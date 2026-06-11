@@ -5,9 +5,9 @@ import { db } from '../firebase';
 import { useUserStats } from '../contexts/UserStatsContext';
 import { getTierMeta, PROMOTE_COUNT, RELEGATE_COUNT } from '../utils/league';
 import { rankMedal } from '../utils/rankStyle';
-import Header from '../components/Header';
 import { SkeletonCard } from '../components/ui/Skeleton';
 import EmptyState from '../components/ui/EmptyState';
+import ClassSwitcher from '../components/ClassSwitcher';
 
 // Hafta bitişine (gelecek Pazartesi 00:00) kalan süre.
 function weekEndCountdown() {
@@ -21,7 +21,7 @@ function weekEndCountdown() {
 }
 
 export default function LeaguePage() {
-  const { gamification, currentUser, userProfile } = useUserStats();
+  const { gamification, currentUser } = useUserStats();
   const league = gamification?.league;
   const [entries, setEntries] = useState(null); // null = yükleniyor
   const [error, setError] = useState(false);
@@ -79,14 +79,15 @@ export default function LeaguePage() {
 
   return (
     <div className="dashboard student-dashboard animate-fade-in pb-8">
-      <Header userData={userProfile || currentUser} />
-
       <div className="dashboard-header mb-6 mt-4">
         <h1 className="page-title flex items-center gap-2"><Trophy size={26} aria-hidden="true" /> Haftalık Lig</h1>
         <p className="page-subtitle">
-          XP kazanarak yüksel — ilk {PROMOTE_COUNT} terfi eder, son {RELEGATE_COUNT} küme düşer.
+          Puan kazanarak yüksel — ilk {PROMOTE_COUNT} terfi eder, son {RELEGATE_COUNT} küme düşer.
         </p>
       </div>
+
+      {/* Hangi sınıftasın + aktif sınıfı seç (çoklu sınıf) */}
+      <ClassSwitcher />
 
       {!league ? (
         <div className="ds-card">
@@ -122,7 +123,7 @@ export default function LeaguePage() {
             <SkeletonCard lines={6} />
           ) : entries.length === 0 ? (
             <div className="ds-card">
-              <EmptyState icon={Trophy} title="Henüz katılımcı yok" description="Bu hafta bu ligde ilk XP'yi sen kazan!" />
+              <EmptyState icon={Trophy} title="Henüz katılımcı yok" description="Bu hafta bu ligde ilk puanı sen kazan!" />
             </div>
           ) : (
             <div className="ds-card flex flex-col gap-1.5">
@@ -138,28 +139,28 @@ export default function LeaguePage() {
                     className="flex items-center gap-3 px-3 py-2 rounded-lg"
                     style={{
                       background: isMe
-                        ? 'rgba(99,102,241,0.12)'
-                        : promo ? 'rgba(16,185,129,0.06)'
-                          : releg ? 'rgba(239,68,68,0.06)'
-                            : 'rgba(255,255,255,0.03)',
-                      border: `1px solid ${isMe ? 'rgba(99,102,241,0.35)' : 'rgba(255,255,255,0.06)'}`,
+                        ? 'var(--accent-primary-soft)'
+                        : promo ? 'rgba(87,160,58,0.10)'
+                          : releg ? 'rgba(220,107,90,0.08)'
+                            : 'rgba(28,25,23,0.03)',
+                      border: `1px solid ${isMe ? 'var(--border-accent)' : 'var(--border-soft)'}`,
                     }}
                   >
                     <span
                       className="w-7 text-center font-bold text-sm"
-                      style={{ color: promo ? '#10B981' : releg ? '#EF4444' : '#64748B' }}
+                      style={{ color: promo ? '#4D7C0F' : releg ? '#DC6B5A' : 'var(--text-muted)' }}
                     >
                       {rankMedal(rank, rank)}
                     </span>
-                    {promo && <ChevronUp size={14} className="text-emerald-400" aria-hidden="true" />}
-                    {releg && <ChevronDown size={14} className="text-red-400" aria-hidden="true" />}
+                    {promo && <ChevronUp size={14} style={{ color: 'var(--accent-primary)' }} aria-hidden="true" />}
+                    {releg && <ChevronDown size={14} style={{ color: '#DC6B5A' }} aria-hidden="true" />}
                     <span
                       className="flex-1 min-w-0 truncate text-sm font-semibold"
-                      style={{ color: isMe ? '#A5B4FC' : '#CBD5E1' }}
+                      style={{ color: isMe ? 'var(--accent-primary-hover)' : 'var(--text-secondary)' }}
                     >
                       {e.name}{isMe && ' (Sen)'}
                     </span>
-                    <span className="text-sm font-bold text-amber-300">{e.weeklyXP || 0} XP</span>
+                    <span className="text-sm font-bold" style={{ color: 'var(--accent-honey)' }}>{e.weeklyXP || 0} Puan</span>
                   </div>
                 );
               })}

@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Bot, X, Maximize2, Send, User, Sparkles, AlertCircle, RefreshCw, Loader2 } from 'lucide-react';
 import { createChatSession, sendMessage } from '../utils/aiService';
+import { startAiQuiz } from '../services/aiService';
+import InlineActionMessage from './InlineActionMessage';
 import { auth, db } from '../firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -43,6 +45,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [quizStarting, setQuizStarting] = useState(false);
 
   const chatSessionRef = useRef(null);
   const messagesRef = useRef(null);
@@ -264,6 +267,23 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
     }
   };
 
+  // Mesaj-içi aksiyonlar: quiz pill → AI ile N soru üret → efemeral tur (source 'duel');
+  // konu pill → mevcut sendMessage akışıyla özet iste.
+  const handleInlineQuiz = async (topic, count) => {
+    if (quizStarting) return;
+    setQuizStarting(true);
+    // Üretim + kalite kontrolü 30 sn'ye kadar sürebilir — kullanıcıya net bekleme geri bildirimi
+    setMessages((prev) => [...prev, { id: Date.now(), sender: 'bot', text: '⏳ Sorular hazırlanıyor ve kalite kontrolünden geçiriliyor… (30 saniyeye kadar sürebilir)' }]);
+    try {
+      await startAiQuiz({ topic, subject: topic, count: count || 5, difficulty: 'medium', source: 'duel' }, navigate);
+    } catch (e) {
+      setMessages((prev) => [...prev, { id: Date.now(), sender: 'bot', text: `⚠️ Soru üretilemedi: ${e.message}` }]);
+    } finally {
+      setQuizStarting(false);
+    }
+  };
+  const handleInlineTopic = (title) => handleSend(`Bana ${title} konusunu özetle ve anahtar noktalarını ver.`);
+
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -271,20 +291,20 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
     }
   };
 
-  // Chatbot tam sayfasında floating buton gizlensin
-  if (location.pathname === '/chatbot') return null;
+  // Chatbot tam sayfasında ve tam ekran Orman'da floating buton gizlensin
+  if (location.pathname === '/chatbot' || location.pathname === '/student/garden') return null;
 
   return (
     <div className="floating-ai-trigger">
       {/* Tooltip */}
-      {!isOpen && <span className="floating-ai-label">{isQuizMode ? 'Quiz Koçu' : 'AI Asistan'}</span>}
+      {!isOpen && <span className="floating-ai-label">{isQuizMode ? 'Test Koçu' : 'Yapay Zekâ Asistanı'}</span>}
 
       {/* Chat Panel */}
       {isOpen && (
         <div
           className={`floating-ai-panel ${isClosing ? 'panel-close-anim' : ''}`}
           role="dialog"
-          aria-label={isQuizMode ? 'Quiz Koçu sohbeti' : 'AI Asistan sohbeti'}
+          aria-label={isQuizMode ? 'Test Koçu sohbeti' : 'Yapay Zekâ Asistanı sohbeti'}
           onKeyDown={(e) => { if (e.key === 'Escape') handleClose(); }}
         >
           {/* Header */}
@@ -295,7 +315,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
               </div>
               <div>
                 <div className="fai-bot-name">
-                  {isQuizMode ? 'Quiz Koçu' : 'LearnUp AI'}
+                  {isQuizMode ? 'Test Koçu' : 'LearnUp Yapay Zekâ'}
                 </div>
                 <div className="fai-bot-status">
                   <span aria-hidden="true" style={{
@@ -305,7 +325,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
                   }}></span>
                   {hasError ? 'Bağlantı hatası' : isQuizMode
                     ? `${quizContext.subject} • Soru ${quizContext.questionNo}/${quizContext.totalQuestions}`
-                    : 'Llama 3 8B'}
+                    : 'Claude (Sonnet 4.6)'}
                 </div>
               </div>
             </div>
@@ -322,8 +342,8 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
           {/* Quiz Mode Banner */}
           {isQuizMode && (
             <div className="fai-quiz-banner">
-              <span className="fai-quiz-badge">📖 Quiz Modu</span>
-              <span className="fai-quiz-info">AI cevabı söylemez, seni yönlendirir</span>
+              <span className="fai-quiz-badge">📖 Test Modu</span>
+              <span className="fai-quiz-info">Yapay zekâ cevabı söylemez, seni yönlendirir</span>
             </div>
           )}
 
@@ -349,7 +369,16 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
                   {msg.sender === 'bot' ? <Bot size={15} /> : <User size={15} />}
                 </div>
                 <div className="fai-msg-bubble" style={{ whiteSpace: 'pre-line' }}>
-                  {msg.text}
+                  {msg.sender === 'bot' ? (
+                    <InlineActionMessage
+                      text={msg.text}
+                      onQuiz={handleInlineQuiz}
+                      onTopic={handleInlineTopic}
+                      disabled={isTyping || quizStarting}
+                    />
+                  ) : (
+                    msg.text
+                  )}
                 </div>
               </div>
             ))}
@@ -443,7 +472,7 @@ export default function FloatingAI({ quizContext = null, autoOpen = false, onAut
         className={`floating-ai-btn ${isOpen ? 'is-open' : ''} ${isQuizMode ? 'quiz-mode' : ''}`}
         onClick={handleToggle}
         aria-expanded={isOpen}
-        aria-label={isOpen ? 'AI Asistanı kapat' : (isQuizMode ? 'Quiz Koçunu aç' : 'AI Asistanı aç')}
+        aria-label={isOpen ? 'Yapay Zekâ Asistanını kapat' : (isQuizMode ? 'Test Koçunu aç' : 'Yapay Zekâ Asistanını aç')}
       >
         {!isOpen && <div className="ai-notif-dot" aria-hidden="true" />}
         {isOpen ? <X size={22} aria-hidden="true" /> : <Sparkles size={22} aria-hidden="true" />}

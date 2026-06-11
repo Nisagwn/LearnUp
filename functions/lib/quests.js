@@ -23,7 +23,7 @@ const QUEST_TEMPLATES = [
     id: 'first_try',
     type: 'first_try_correct',
     emoji: '🎯',
-    title: (t) => `${t} soruyu ilk denemede doğru yap`,
+    title: (t) => `${t} soruyu hatasız çöz`,
     targets: [2, 3, 5],
     rewardXP: 40,
   },

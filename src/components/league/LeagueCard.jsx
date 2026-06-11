@@ -24,7 +24,7 @@ export default function LeagueCard() {
         </div>
         <div className="flex-1 min-w-0">
           <div className="font-bold text-white">{meta.label}</div>
-          <div className="text-xs text-slate-400">Bu hafta {league.weeklyXP || 0} XP</div>
+          <div className="text-xs text-slate-400">Bu hafta {league.weeklyXP || 0} Puan</div>
         </div>
         <ChevronRight size={18} className="text-slate-500" aria-hidden="true" />
       </div>
